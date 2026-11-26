@@ -188,7 +188,17 @@ export class AiTool {
         w.removeEventListener('message', on);
         resolve(r);
       };
+      const fail = (ev: ErrorEvent | MessageEvent) => {
+        w.removeEventListener('message', on);
+        const msg = 'message' in ev && typeof ev.message === 'string' && ev.message ? ev.message : 'o worker de IA falhou (memória ou módulo WebAssembly)';
+        this.worker?.terminate();
+        this.worker = null;
+        this.loadedId = '';
+        resolve({ type: 'error', message: msg });
+      };
       w.addEventListener('message', on);
+      w.addEventListener('error', fail as (e: ErrorEvent) => void, { once: true });
+      w.addEventListener('messageerror', fail as (e: MessageEvent) => void, { once: true });
       w.postMessage(req, transfer);
     });
   }

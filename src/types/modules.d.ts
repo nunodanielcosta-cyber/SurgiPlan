@@ -11,3 +11,6 @@ declare module 'jpeg-lossless-decoder-js' {
     decompress(buffer: ArrayBuffer, offset: number, length: number): ArrayBuffer;
   }
 }
+declare module '*/onnxruntime-web/dist/ort.webgpu.min.mjs' {
+  export * from 'onnxruntime-web';
+}

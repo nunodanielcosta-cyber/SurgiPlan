@@ -2,7 +2,8 @@
 /**
  * Worker de inferência: ONNX Runtime Web (WebGPU quando disponível, senão WebAssembly multi-thread).
  */
-import * as ort from 'onnxruntime-web/webgpu';
+// versão sem bundle: os threads WebAssembly carregam o módulo .mjs pelo seu próprio URL
+import * as ort from '../../node_modules/onnxruntime-web/dist/ort.webgpu.min.mjs';
 import wasmUrl from '../../node_modules/onnxruntime-web/dist/ort-wasm-simd-threaded.jsep.wasm?url';
 import mjsUrl from '../../node_modules/onnxruntime-web/dist/ort-wasm-simd-threaded.jsep.mjs?url';
 import type { ModelManifest } from '../ai/manifest';

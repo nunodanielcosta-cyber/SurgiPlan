@@ -16,11 +16,16 @@ const [dir, model, out] = process.argv.slice(2);
   await page.waitForTimeout(3000);
   console.log('status:', (await page.textContent('#ai-status')).trim());
   await page.selectOption('#ai-backend', 'wasm');
-  await page.fill('#ai-z0', '-590'); await page.fill('#ai-z1', '-490'); await page.dispatchEvent('#ai-z1', 'input');
+  await page.fill('#ai-z0', '-560'); await page.fill('#ai-z1', '-520'); await page.dispatchEvent('#ai-z1', 'input');
   console.log('estimate:', await page.textContent('#ai-est'));
   const t0 = Date.now();
   await page.click('#ai-run');
-  await page.waitForFunction(() => /Concluído|cancel|Erro|não/i.test(document.getElementById('ai-pstat').textContent), null, { timeout: 1500000 });
+  for (let i = 0; i < 120; i++) {
+    const st = await page.evaluate(() => [document.getElementById('ai-pstat').textContent, document.getElementById('busy-msg').textContent, document.getElementById('toast').textContent].join(' | '));
+    console.log(`[${Math.round((Date.now() - t0) / 1000)} s]`, st, errors.slice(-2).join(' / '));
+    if (/Concluído|cancel|Erro|não|IA:/i.test(st.split(' | ')[0]) && !/janela/.test(st.split(' | ')[0])) break;
+    await page.waitForTimeout(15000);
+  }
   console.log('ai done in', Math.round((Date.now() - t0) / 1000), 's ·', await page.textContent('#ai-pstat'));
   await page.waitForFunction(() => document.getElementById('busy').classList.contains('hidden'), null, { timeout: 300000 });
   await page.waitForTimeout(800);
