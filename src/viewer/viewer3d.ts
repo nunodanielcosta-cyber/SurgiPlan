@@ -231,6 +231,74 @@ export class Viewer3D {
     this.clearMeshes((x) => x === id);
   }
 
+  /** Dados (posições, normais, índices) de uma malha já carregada. */
+  getMeshData(id: number): { positions: Float32Array; normals: Float32Array; indices: Uint32Array } | null {
+    const m = this.meshes.get(id);
+    if (!m) return null;
+    const g = m.geometry;
+    const idx = (g.userData.fullIndex as Uint32Array | undefined) ?? (g.getIndex()!.array as Uint32Array);
+    return {
+      positions: g.getAttribute('position').array as Float32Array,
+      normals: g.getAttribute('normal').array as Float32Array,
+      indices: idx,
+    };
+  }
+
+  /** Esconde os triângulos de uma malha que tocam os vértices dados (null = mostra tudo). */
+  hideVertices(id: number, verts: Uint32Array | null) {
+    const m = this.meshes.get(id);
+    if (!m) return;
+    const g = m.geometry;
+    if (!g.userData.fullIndex) g.userData.fullIndex = (g.getIndex()!.array as Uint32Array).slice();
+    const full = g.userData.fullIndex as Uint32Array;
+    if (!verts) {
+      g.setIndex(new THREE.BufferAttribute(full, 1));
+    } else {
+      const hide = new Uint8Array(g.getAttribute('position').count);
+      for (const v of verts) hide[v] = 1;
+      const keep: number[] = [];
+      for (let t = 0; t < full.length; t += 3)
+        if (!hide[full[t]] && !hide[full[t + 1]] && !hide[full[t + 2]]) keep.push(full[t], full[t + 1], full[t + 2]);
+      g.setIndex(new THREE.BufferAttribute(Uint32Array.from(keep), 1));
+    }
+    this.needsRender = true;
+  }
+
+  private flapMesh: THREE.Mesh | null = null;
+  /** Malha da pele deformada pelo retalho (cores por vértice). positions = null remove-a. */
+  setFlapMesh(positions: Float32Array | null, indices?: Uint32Array, colors?: Float32Array) {
+    if (this.flapMesh) {
+      this.flapMesh.geometry.dispose();
+      this.patient.remove(this.flapMesh);
+      this.flapMesh = null;
+    }
+    if (!positions || !indices || !colors) {
+      this.needsRender = true;
+      return;
+    }
+    const g = new THREE.BufferGeometry();
+    g.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+    g.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+    g.setIndex(new THREE.BufferAttribute(indices, 1));
+    g.computeVertexNormals();
+    const mat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.55, side: THREE.DoubleSide });
+    mat.clippingPlanes = this.clipPlanes;
+    patchBackfaceBias(mat, 0.35, 0.6);
+    this.flapMesh = new THREE.Mesh(g, mat);
+    this.flapMesh.name = 'flap';
+    this.patient.add(this.flapMesh);
+    this.needsRender = true;
+  }
+
+  updateFlapMesh(positions: Float32Array, colors?: Float32Array) {
+    if (!this.flapMesh) return;
+    const g = this.flapMesh.geometry;
+    (g.getAttribute('position') as THREE.BufferAttribute).copyArray(positions).needsUpdate = true;
+    if (colors) (g.getAttribute('color') as THREE.BufferAttribute).copyArray(colors).needsUpdate = true;
+    g.computeVertexNormals();
+    this.needsRender = true;
+  }
+
   /** Planos de corte em LPS: mantém os pontos com sign*(p[axis] − value) ≤ 0. */
   setClipping(planes: { axis: 0 | 1 | 2; value: number; keepBelow: boolean }[]) {
     this.clipPlanes.length = 0;

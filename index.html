@@ -88,6 +88,7 @@
             <button data-mode="navigate" class="mode active" title="Rodar / zoom; clique para posicionar os cortes 2D">Navegar</button>
             <button data-mode="incision" class="mode" title="Clique na pele para traçar a incisão">Incisão</button>
             <button data-mode="region" class="mode" title="Contorne uma região para dissecar, ressecar ou reconstruir">Região</button>
+            <button data-mode="flap" class="mode" title="Retalhos locais: avanço, rotação, romboide">Retalho</button>
             <button data-mode="measure" class="mode" title="Dois cliques para medir">Medir</button>
           </div>
 
@@ -131,6 +132,30 @@
             <p class="muted small" id="g-info">Clique numa vista 2D dentro da estrutura (ex.: lúmen da carótida com contraste, tumor, glândula).</p>
           </div>
 
+          <div class="tool hidden" data-tool="flap">
+            <div class="grid2">
+              <label>Tipo
+                <select id="f-type">
+                  <option value="rhomboid">Romboide (Limberg)</option>
+                  <option value="advancement">Avanço unipediculado</option>
+                  <option value="rotation">Rotação</option>
+                </select>
+              </label>
+              <label>Raio do defeito (mm) <input type="number" id="f-radius" value="10" step="1" min="3" max="40" /></label>
+              <label><span id="f-ratio-lbl">Proporção</span> <input type="number" id="f-ratio" value="2" step="0.25" min="0.5" max="6" /></label>
+              <label>Orientação <span id="f-angle-v" class="muted">0°</span><input type="range" id="f-angle" min="-180" max="180" step="5" value="0" /></label>
+            </div>
+            <p class="muted small">Clique na pele no centro do defeito. Ajuste o desenho (vermelho = defeito, rosa = incisões, azul = retalho) e prima Aplicar para simular.</p>
+            <div class="row">
+              <span class="lbl">Movimento</span><input type="range" id="f-progress" min="0" max="1" step="0.02" value="1" style="flex:1" />
+            </div>
+            <div class="row">
+              <label class="chk-row row"><input type="checkbox" id="f-tension" checked /> Mapa de tensão</label>
+              <button class="btn" id="f-clear" disabled>Remover simulação</button>
+            </div>
+            <p id="f-metrics" class="info"></p>
+          </div>
+
           <div class="tool hidden" data-tool="measure">
             <p class="muted small">Clique em dois pontos da superfície para medir a distância.</p>
           </div>
@@ -170,6 +195,11 @@
           <button data-view="posterior">Posterior</button>
         </div>
         <div id="orient"></div>
+        <div id="flap-legend" class="hidden">
+          <div class="bar"></div>
+          <div class="ticks"><span>compressão</span><span>0 %</span><span>10 %</span><span>≥ 25 %</span></div>
+          <div class="muted small">estiramento da pele</div>
+        </div>
         <div id="drop-hint" class="hidden">Largue a pasta DICOM aqui</div>
       </main>
 

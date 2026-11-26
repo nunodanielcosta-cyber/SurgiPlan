@@ -60,7 +60,7 @@ select { flex: 1; }
 .clip { display: grid; grid-template-columns: 18px 64px 1fr 30px; gap: 6px; align-items: center; margin: 4px 0; }
 .clip button { font-size: 11px; padding: 2px 4px; }
 
-.modes { display: grid; grid-template-columns: repeat(4, 1fr); gap: 4px; margin-bottom: 8px; }
+.modes { display: grid; grid-template-columns: repeat(3, 1fr); gap: 4px; margin-bottom: 8px; }
 .mode { padding: 7px 4px; border-radius: 6px; border: 1px solid var(--line); background: var(--panel-2); cursor: pointer; }
 .mode.active { background: #1d5c8f; border-color: #2a75b3; }
 
@@ -118,3 +118,7 @@ figcaption { color: var(--muted); font-size: 12px; margin-bottom: 4px; display: 
 .alert.warn { color: var(--warn); }
 .m.ok { color: var(--ok); }
 #slices.seeding canvas { outline: 2px solid var(--accent); }
+
+#flap-legend { position: absolute; right: 14px; bottom: 12px; width: 240px; background: rgba(15,19,24,0.85); border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; }
+#flap-legend .bar { height: 10px; border-radius: 4px; background: linear-gradient(90deg, #4073f2 0%, #e2b199 25%, #ffd933 55%, #e61a1a 100%); }
+#flap-legend .ticks { display: flex; justify-content: space-between; font-size: 10.5px; color: var(--muted); margin-top: 3px; }

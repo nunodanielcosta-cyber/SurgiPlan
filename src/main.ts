@@ -11,6 +11,7 @@ import type { WorkerRequest, WorkerResponse } from './worker/protocol';
 import { Viewer3D } from './viewer/viewer3d';
 import { SliceView, type Axis } from './viewer/sliceView';
 import { PHANTOM_STRUCTURES } from './core/phantom';
+import { FlapTool } from './ui/flapTool';
 import {
   assessDiff, defaultColor, MAX_STRUCTURES, prettyName, regionGrow, seedStats, STRUCT_CODE_OFFSET,
   type StructureAlert, type StructureDef,
@@ -70,7 +71,7 @@ function call<T extends WorkerResponse['type']>(
 }
 
 // ---------------------------------------------------------------- estado
-type Mode = 'navigate' | 'incision' | 'region' | 'measure' | 'grow';
+type Mode = 'navigate' | 'incision' | 'region' | 'measure' | 'grow' | 'flap';
 interface HistoryEntry {
   diff: Diff;
   text: string;
@@ -87,6 +88,8 @@ const state = {
   mode: 'navigate' as Mode,
   points: [] as SurfacePoint[],
   history: [] as HistoryEntry[],
+  /** notas do plano que não alteram o volume (retalhos simulados, etc.) */
+  notes: [] as string[],
   measurements: [] as { a: Vec3; b: Vec3 }[],
   midX: 0,
   files: [] as ArrayBuffer[],
@@ -118,6 +121,18 @@ const structMeshDef = (s: StructureDef) => ({
 });
 
 const viewer = new Viewer3D($('three'));
+const flapTool = new FlapTool({
+  viewer,
+  ctx: () => editCtx(),
+  pick: () => pickOptions(),
+  toast: (m, ok) => toast(m, ok),
+  log: (html) => {
+    state.notes.push(html);
+    renderLog();
+  },
+  busy: (on, msg) => setBusy(on ? 1 : -1, msg),
+  skinColor: () => state.defs.find((d) => d.id === LABEL_SKIN)!.color,
+});
 const sliceViews: Record<Axis, SliceView> = {
   axial: new SliceView($('c-axial') as HTMLCanvasElement, 'axial', (ijk) => slicePick(ijk)),
   coronal: new SliceView($('c-coronal') as HTMLCanvasElement, 'coronal', (ijk) => slicePick(ijk)),
@@ -189,8 +204,11 @@ async function setVolume(vol: Volume, structs?: Uint8Array) {
   state.labels = null;
   state.depth = null;
   state.history = [];
+  state.notes = [];
   state.measurements = [];
   state.points = [];
+  flapTool.center = null;
+  flapTool.clear();
   state.params = defaultSegParams(vol);
   state.cursor = [Math.floor(vol.dims[0] / 2), Math.floor(vol.dims[1] / 2), Math.floor(vol.dims[2] / 2)];
   viewer.clearMeshes();
@@ -293,6 +311,7 @@ async function remesh(ids: Iterable<number>) {
         'A gerar malhas 3D…',
       );
       if (vol !== state.volume) break;
+      if (r.meshes.some((m) => m.id === LABEL_SKIN)) flapTool.invalidate();
       for (const m of r.meshes) {
         const def = state.defs.find((d) => d.id === m.id)!;
         viewer.setMesh(def, m.mesh, m.vertexLabels);
@@ -718,6 +737,10 @@ function pickOptions(): PickOptions {
 }
 
 function cancelTool() {
+  if (state.mode === 'flap') {
+    flapTool.clear();
+    flapTool.center = null;
+  }
   state.points = [];
   state.seed = null;
   growPreview = null;
@@ -766,6 +789,11 @@ function updateToolUI() {
   if (state.mode === 'region') info = n ? `${n} pontos · área ≈ ${fmt(contourArea(state.points) / 100, 2)} cm²` : 'Clique na superfície para contornar a região.';
   if (state.mode === 'measure') info = n === 1 ? 'Clique no segundo ponto.' : state.measurements.length ? `Última medição: ${fmt(length(sub(state.measurements.at(-1)!.b, state.measurements.at(-1)!.a)))} mm` : '';
   if (state.mode === 'navigate') info = 'Arraste para rodar, roda do rato para zoom, botão direito para deslocar. Clique na superfície para posicionar os cortes 2D.';
+  if (state.mode === 'flap') {
+    ($('btn-apply') as HTMLButtonElement).disabled = !flapTool.center;
+    ($('btn-cancel') as HTMLButtonElement).disabled = !flapTool.center;
+    info = flapTool.center ? (flapTool.simulated ? 'Simulação concluída. Use "Movimento" para animar.' : 'Desenho pronto: Aplicar para simular.') : 'Clique na pele no centro do defeito a reconstruir.';
+  }
   if (state.mode === 'grow') {
     ($('btn-apply') as HTMLButtonElement).disabled = !growPreview?.length;
     ($('btn-cancel') as HTMLButtonElement).disabled = !state.seed;
@@ -791,6 +819,8 @@ function drawOverlay() {
     viewer.addPolyline(path.map((p) => p.p), state.mode === 'region' ? 0x4fe3ff : 0xff4fd8, false, path.map((p) => p.n));
     viewer.addPoints(state.points.map((p) => p.p), state.mode === 'region' ? 0x4fe3ff : 0xff4fd8);
   }
+  // desenho do retalho local
+  if (state.mode === 'flap' || flapTool.center) for (const l of flapTool.designLines()) viewer.addPolyline(l.pts, l.color);
   // cursor 2D
   if (cursorMarkerKey) {
     const c = state.cursor;
@@ -825,6 +855,12 @@ const PRESETS: Record<string, { tissues: number[]; mode: 'remove' | 'mirror'; de
 function applyTool() {
   if (state.mode === 'grow') {
     applyGrow();
+    return;
+  }
+  if (state.mode === 'flap') {
+    flapTool.simulate();
+    drawOverlay();
+    updateToolUI();
     return;
   }
   const ctx = editCtx();
@@ -932,7 +968,12 @@ function resetAll() {
 function renderLog() {
   const el = $('log');
   el.innerHTML = '';
-  if (!state.history.length) {
+  for (const n of state.notes) {
+    const li = document.createElement('li');
+    li.innerHTML = n;
+    el.appendChild(li);
+  }
+  if (!state.history.length && !state.notes.length) {
     el.innerHTML = '<li class="muted">Sem operações.</li>';
     return;
   }
@@ -964,6 +1005,14 @@ canvas3d.addEventListener('pointerup', (e) => {
   const ijk: Vec3 = [0, 1, 2].map((a) => Math.round((hit.p[a] - vol.origin[a]) / vol.spacing[a])) as Vec3;
   if (state.mode === 'navigate') {
     setCursor(ijk);
+    return;
+  }
+  if (state.mode === 'flap') {
+    flapTool.setCenter(hit);
+    state.cursor = ijk;
+    updateSliders();
+    drawOverlay();
+    updateToolUI();
     return;
   }
   if (state.mode === 'measure') {
@@ -1031,6 +1080,15 @@ $('btn-cancel').onclick = () => cancelTool();
 ($('in-nifti') as HTMLInputElement).onchange = (e) =>
   importNifti([...((e.target as HTMLInputElement).files ?? [])]).catch((er) => toast(er.message));
 for (const id of ['g-tol', 'g-radius']) ($(id) as HTMLInputElement).onchange = () => previewGrow();
+for (const id of ['f-type', 'f-radius', 'f-angle', 'f-ratio']) $(id).addEventListener('input', () => {
+  if (flapTool.simulated) flapTool.clear();
+  drawOverlay();
+  updateToolUI();
+});
+$('f-clear').addEventListener('click', () => {
+  drawOverlay();
+  updateToolUI();
+});
 $('btn-undo').onclick = () => undo();
 $('btn-redo').onclick = () => redo();
 $('btn-reset').onclick = () => resetAll();
@@ -1090,7 +1148,7 @@ renderLog();
 setMode('navigate');
 
 // API mínima para testes automáticos
-(window as any).surgiplan = { state, viewer, loadPhantom, applyTool, setMode, undo, raymarch, editCtx, slicePick };
+(window as any).surgiplan = { state, viewer, loadPhantom, applyTool, setMode, undo, raymarch, editCtx, slicePick, flapTool };
 
 // arranque automático com o fantoma (?demo)
 if (new URLSearchParams(location.search).has('demo')) loadPhantom().catch((e) => toast(e.message));
