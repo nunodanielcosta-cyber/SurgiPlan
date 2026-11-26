@@ -66,12 +66,24 @@
         </section>
 
         <section>
-          <h2>4 · Planos de corte</h2>
+          <h2>4 · Estruturas anatómicas</h2>
+          <div class="row">
+            <label class="btn" title="Máscaras NIfTI (.nii/.nii.gz), ex.: saída do TotalSegmentator — uma estrutura por ficheiro, ou um mapa multi-etiqueta">
+              Importar NIfTI…
+              <input id="in-nifti" type="file" multiple accept=".nii,.gz" hidden />
+            </label>
+            <button class="btn" data-mode="grow" id="btn-grow" title="Criar estrutura a partir de um clique numa vista 2D">Crescimento de região</button>
+          </div>
+          <div id="structs"></div>
+        </section>
+
+        <section>
+          <h2>5 · Planos de corte</h2>
           <div id="clips"></div>
         </section>
 
         <section>
-          <h2>5 · Simulação cirúrgica</h2>
+          <h2>6 · Simulação cirúrgica</h2>
           <div class="modes" id="modes">
             <button data-mode="navigate" class="mode active" title="Rodar / zoom; clique para posicionar os cortes 2D">Navegar</button>
             <button data-mode="incision" class="mode" title="Clique na pele para traçar a incisão">Incisão</button>
@@ -109,10 +121,21 @@
             <p class="muted small">Contorne a região clicando na superfície. Na reconstrução por espelho, o defeito é preenchido com a anatomia do lado contralateral (plano médio-sagital: <span id="midx">–</span>).</p>
           </div>
 
+          <div class="tool hidden" data-tool="grow">
+            <div class="grid2">
+              <label>Nome <input type="text" id="g-name" placeholder="ex.: Carótida interna dta." /></label>
+              <label class="chk"><input type="checkbox" id="g-crit" checked /> Crítica ⚠</label>
+              <label>Tolerância (± HU) <input type="number" id="g-tol" value="45" step="5" min="1" /></label>
+              <label>Raio máximo (mm) <input type="number" id="g-radius" value="60" step="5" min="5" /></label>
+            </div>
+            <p class="muted small" id="g-info">Clique numa vista 2D dentro da estrutura (ex.: lúmen da carótida com contraste, tumor, glândula).</p>
+          </div>
+
           <div class="tool hidden" data-tool="measure">
             <p class="muted small">Clique em dois pontos da superfície para medir a distância.</p>
           </div>
 
+          <label class="row chk-row" title="Na incisão e dissecção, os voxels das estruturas críticas não são removidos"><input type="checkbox" id="protect" checked /> Preservar estruturas críticas (dissecção)</label>
           <div class="row tool-actions">
             <button class="btn primary" id="btn-apply" disabled>Aplicar ⏎</button>
             <button class="btn" id="btn-cancel" disabled>Cancelar</button>

@@ -196,6 +196,8 @@ export interface IncisionOptions {
   depth: number;
   /** Não cortar osso (bisturi não corta osso). */
   stopAtBone: boolean;
+  /** Voxels a preservar (estruturas críticas dissecadas e mantidas). */
+  protect?: Uint8Array;
 }
 
 /** Incisão: varre uma cunha ao longo do trajeto, para dentro ao longo da normal. */
@@ -223,6 +225,7 @@ export function carveIncision(ctx: EditContext, path: SurfacePoint[], o: Incisio
             const l = ctx.labels[id];
             if (l === LABEL_NONE) continue;
             if (o.stopAtBone && l === LABEL_BONE) continue;
+            if (o.protect && o.protect[id]) continue;
             if (ctx.depth[id] > (o.depth + 0.5) * 10) continue;
             db.set(id, LABEL_NONE);
           }
@@ -239,6 +242,8 @@ export interface RegionOptions {
   mode: 'remove' | 'mirror';
   /** Plano médio-sagital (x, mm) para o espelho. */
   midX?: number;
+  /** Voxels a preservar (estruturas críticas). */
+  protect?: Uint8Array;
 }
 
 function pointInPolygon(x: number, y: number, poly: [number, number][]): boolean {
@@ -278,41 +283,93 @@ export function regionEdit(ctx: EditContext, contour: SurfacePoint[], o: RegionO
   });
   let dev = 0;
   for (const q of contour) dev = Math.max(dev, Math.abs(dot(sub(q.p, c), n)));
-  const minS = -(o.depth + dev + 3);
-  const maxS = dev + 30;
 
-  // caixa envolvente
+  // Caixa envolvente: contorno ± (profundidade + margem)
+  const margin = o.depth + 6;
   const lo: Vec3 = [Infinity, Infinity, Infinity], hi: Vec3 = [-Infinity, -Infinity, -Infinity];
   for (const q of contour)
-    for (const s of [minS, maxS]) {
-      const pp = add(q.p, scale(n, s));
-      for (let a = 0; a < 3; a++) {
-        lo[a] = Math.min(lo[a], pp[a], q.p[a]);
-        hi[a] = Math.max(hi[a], pp[a], q.p[a]);
-      }
+    for (let a = 0; a < 3; a++) {
+      lo[a] = Math.min(lo[a], q.p[a] - margin);
+      hi[a] = Math.max(hi[a], q.p[a] + margin);
     }
-  const i0 = Math.max(0, Math.floor((lo[0] - ctx.origin[0]) / sp[0]) - 1), i1 = Math.min(nx - 1, Math.ceil((hi[0] - ctx.origin[0]) / sp[0]) + 1);
-  const j0 = Math.max(0, Math.floor((lo[1] - ctx.origin[1]) / sp[1]) - 1), j1 = Math.min(ny - 1, Math.ceil((hi[1] - ctx.origin[1]) / sp[1]) + 1);
-  const k0 = Math.max(0, Math.floor((lo[2] - ctx.origin[2]) / sp[2]) - 1), k1 = Math.min(nz - 1, Math.ceil((hi[2] - ctx.origin[2]) / sp[2]) + 1);
+  const i0 = Math.max(0, Math.floor((lo[0] - ctx.origin[0]) / sp[0])), i1 = Math.min(nx - 1, Math.ceil((hi[0] - ctx.origin[0]) / sp[0]));
+  const j0 = Math.max(0, Math.floor((lo[1] - ctx.origin[1]) / sp[1])), j1 = Math.min(ny - 1, Math.ceil((hi[1] - ctx.origin[1]) / sp[1]));
+  const k0 = Math.max(0, Math.floor((lo[2] - ctx.origin[2]) / sp[2])), k1 = Math.min(nz - 1, Math.ceil((hi[2] - ctx.origin[2]) / sp[2]));
+  const bx = i1 - i0 + 1, by = j1 - j0 + 1, bz = k1 - k0 + 1;
+  if (bx <= 0 || by <= 0 || bz <= 0) return db.build();
   const maxDepth = o.depth * 10;
   const midX = o.midX ?? 0;
 
+  // 1) Voxels da superfície cutânea (pele original) e se estão dentro do contorno desenhado
+  const surfT = 1.6 * Math.max(sp[0], sp[1], sp[2]) * 10;
+  const bn = bx * by * bz;
+  const dist = new Float32Array(bn).fill(1e9);
+  const inside = new Uint8Array(bn);
+  const g = (i: number, j: number, k: number) => i + nx * (j + ny * k);
+  let q = 0;
   for (let k = k0; k <= k1; k++)
     for (let j = j0; j <= j1; j++)
-      for (let i = i0; i <= i1; i++) {
-        const id = i + nx * (j + ny * k);
+      for (let i = i0; i <= i1; i++, q++) {
+        const dep = ctx.depth[g(i, j, k)];
+        if (dep === 0 || dep > surfT) continue;
+        dist[q] = 0;
+        const d = sub([ctx.origin[0] + i * sp[0], ctx.origin[1] + j * sp[1], ctx.origin[2] + k * sp[2]], c);
+        if (Math.abs(dot(d, n)) <= dev + 8 && pointInPolygon(dot(d, u), dot(d, v), poly)) inside[q] = 1;
+      }
+
+  // 2) Cada voxel herda a pertença do ponto de pele mais próximo (chanfro local com propagação)
+  const offs: { dx: number; dy: number; dz: number; w: number; o: number }[] = [];
+  for (let dz = -1; dz <= 0; dz++)
+    for (let dy = -1; dy <= 1; dy++)
+      for (let dx = -1; dx <= 1; dx++) {
+        if (dz === 0 && (dy > 0 || (dy === 0 && dx >= 0))) continue;
+        offs.push({ dx, dy, dz, w: Math.hypot(dx * sp[0], dy * sp[1], dz * sp[2]), o: dx + bx * (dy + by * dz) });
+      }
+  const pass = (forward: boolean) => {
+    const sgn = forward ? 1 : -1;
+    for (let kk = 0; kk < bz; kk++) {
+      const k = forward ? kk : bz - 1 - kk;
+      for (let jj = 0; jj < by; jj++) {
+        const j = forward ? jj : by - 1 - jj;
+        for (let ii = 0; ii < bx; ii++) {
+          const i = forward ? ii : bx - 1 - ii;
+          const p = i + bx * (j + by * k);
+          let best = dist[p];
+          if (best === 0) continue;
+          let fl = inside[p];
+          for (const f of offs) {
+            const a = i + sgn * f.dx, b = j + sgn * f.dy, cc = k + sgn * f.dz;
+            if (a < 0 || a >= bx || b < 0 || b >= by || cc < 0 || cc >= bz) continue;
+            const nb = p + sgn * f.o;
+            const cand = dist[nb] + f.w;
+            if (cand < best) {
+              best = cand;
+              fl = inside[nb];
+            }
+          }
+          dist[p] = best;
+          inside[p] = fl;
+        }
+      }
+    }
+  };
+  pass(true);
+  pass(false);
+
+  // 3) Aplica a operação aos voxels "por baixo" da região, até à profundidade pedida
+  q = 0;
+  for (let k = k0; k <= k1; k++)
+    for (let j = j0; j <= j1; j++)
+      for (let i = i0; i <= i1; i++, q++) {
+        if (!inside[q]) continue;
+        const id = g(i, j, k);
         if (ctx.depth[id] > maxDepth || ctx.depth[id] === 0) continue;
-        const p: Vec3 = [ctx.origin[0] + i * sp[0], ctx.origin[1] + j * sp[1], ctx.origin[2] + k * sp[2]];
-        const d = sub(p, c);
-        const s = dot(d, n);
-        if (s < minS || s > maxS) continue;
-        if (!pointInPolygon(dot(d, u), dot(d, v), poly)) continue;
         const l = ctx.labels[id];
         if (o.mode === 'remove') {
-          if (l !== LABEL_NONE && o.tissues.has(l)) db.set(id, LABEL_NONE);
+          if (l !== LABEL_NONE && o.tissues.has(l) && !(o.protect && o.protect[id])) db.set(id, LABEL_NONE);
         } else {
           if (l !== LABEL_NONE) continue;
-          const mx = 2 * midX - p[0];
+          const mx = 2 * midX - (ctx.origin[0] + i * sp[0]);
           const mi = Math.round((mx - ctx.origin[0]) / sp[0]);
           if (mi < 0 || mi >= nx) continue;
           const ml = ctx.labels[mi + nx * (j + ny * k)];

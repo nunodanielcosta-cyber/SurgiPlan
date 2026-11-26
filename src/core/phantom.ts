@@ -56,12 +56,32 @@ function hash3(i: number, j: number, k: number) {
   return ((h ^ (h >>> 16)) >>> 0) / 4294967295;
 }
 
+/** Estruturas nomeadas do fantoma (id = índice + 1). */
+export const PHANTOM_STRUCTURES: { name: string; critical: boolean }[] = [
+  { name: 'Artéria carótida esq.', critical: true },
+  { name: 'Artéria carótida dta.', critical: true },
+  { name: 'Veia jugular interna esq.', critical: true },
+  { name: 'Veia jugular interna dta.', critical: true },
+  { name: 'Glândula parótida esq.', critical: false },
+  { name: 'Glândula parótida dta.', critical: false },
+  { name: 'Glândula tiroide', critical: false },
+  { name: 'Glândula submandibular esq.', critical: false },
+  { name: 'Glândula submandibular dta.', critical: false },
+  { name: 'Nervo facial esq. (trajeto estimado)', critical: true },
+  { name: 'Nervo facial dta. (trajeto estimado)', critical: true },
+];
+
 export function makePhantom(spacing = 1.2): Volume {
+  return makePhantomWithStructures(spacing).volume;
+}
+
+export function makePhantomWithStructures(spacing = 1.2): { volume: Volume; structs: Uint8Array } {
   const xmin = -100, xmax = 100, ymin = -125, ymax = 115, zmin = -165, zmax = 140;
   const nx = Math.round((xmax - xmin) / spacing) + 1;
   const ny = Math.round((ymax - ymin) / spacing) + 1;
   const nz = Math.round((zmax - zmin) / spacing) + 1;
   const data = new Float32Array(nx * ny * nz);
+  const structs = new Uint8Array(nx * ny * nz);
 
   // ---------- Superfície corporal ----------
   const head = ellipsoid([0, 0, 35], [74, 94, 100]);
@@ -159,8 +179,15 @@ export function makePhantom(spacing = 1.2): Volume {
   const tongue = ellipsoid([0, -50, -38], [24, 30, 14]);
   const carotidL = capsule([24, -8, -200], [26, -6, -25], 4);
   const carotidR = capsule([-24, -8, -200], [-26, -6, -25], 4);
-  const jugularL = capsule([31, -2, -200], [34, 0, -25], 5.5);
-  const jugularR = capsule([-31, -2, -200], [-34, 0, -25], 5.5);
+  const jugularL = capsule([36, 2, -200], [38, 4, -25], 5);
+  const jugularR = capsule([-36, 2, -200], [-38, 4, -25], 5);
+  // Nervo facial (não visível na TAC): do buraco estilomastoideu, atravessa a parótida e ramifica
+  const facialPts = (sx: number): Vec3[][] => [
+    [[sx * 50, 10, -8], [sx * 55, -8, -18], [sx * 58, -34, -6]],
+    [[sx * 55, -8, -18], [sx * 57, -36, -32]],
+  ];
+  const facialL = ((a, b) => (x: number, y: number, z: number) => Math.min(a(x, y, z), b(x, y, z)))(tube(facialPts(1)[0], 1.6), tube(facialPts(1)[1], 1.4));
+  const facialR = ((a, b) => (x: number, y: number, z: number) => Math.min(a(x, y, z), b(x, y, z)))(tube(facialPts(-1)[0], 1.6), tube(facialPts(-1)[1], 1.4));
 
   const minOf = (fs: SDF[], x: number, y: number, z: number) => {
     let d = Infinity;
@@ -201,7 +228,20 @@ export function makePhantom(spacing = 1.2): Volume {
         if (parotidL(x, y, z) < 0 || parotidR(x, y, z) < 0) hu = 20;
         if (masseterL(x, y, z) < 0 || masseterR(x, y, z) < 0) hu = 55;
         if (tongue(x, y, z) < 0) hu = 50;
-        if (Math.min(carotidL(x, y, z), carotidR(x, y, z), jugularL(x, y, z), jugularR(x, y, z)) < 0) hu = 42;
+        // vasos com contraste iodado (fase arterial tardia)
+        if (jugularL(x, y, z) < 0) { hu = 160; structs[p] = 3; }
+        if (jugularR(x, y, z) < 0) { hu = 160; structs[p] = 4; }
+        if (carotidL(x, y, z) < 0) { hu = 210; structs[p] = 1; }
+        if (carotidR(x, y, z) < 0) { hu = 210; structs[p] = 2; }
+        if (structs[p] === 0) {
+          if (parotidL(x, y, z) < 0) structs[p] = 5;
+          else if (parotidR(x, y, z) < 0) structs[p] = 6;
+          else if (thyroidL(x, y, z) < 0 || thyroidR(x, y, z) < 0) structs[p] = 7;
+          else if (submandL(x, y, z) < 0) structs[p] = 8;
+          else if (submandR(x, y, z) < 0) structs[p] = 9;
+        }
+        if (facialL(x, y, z) < 0) structs[p] = 10;
+        if (facialR(x, y, z) < 0) structs[p] = 11;
         if (brain(x, y, z) < 0) hu = 33;
 
         // Órbitas: gordura orbitária + globo
@@ -236,11 +276,14 @@ export function makePhantom(spacing = 1.2): Volume {
   }
 
   return {
-    dims: [nx, ny, nz],
-    spacing: [spacing, spacing, spacing],
-    origin: [xmin, ymin, zmin],
-    data,
-    modality: 'CT',
-    description: 'Fantoma sintético de cabeça e pescoço (demonstração)',
+    volume: {
+      dims: [nx, ny, nz],
+      spacing: [spacing, spacing, spacing],
+      origin: [xmin, ymin, zmin],
+      data,
+      modality: 'CT',
+      description: 'Fantoma sintético de cabeça e pescoço (demonstração)',
+    },
+    structs,
   };
 }

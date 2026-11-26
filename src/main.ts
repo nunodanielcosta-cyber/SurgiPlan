@@ -10,6 +10,11 @@ import type { SeriesSummary } from './core/dicom';
 import type { WorkerRequest, WorkerResponse } from './worker/protocol';
 import { Viewer3D } from './viewer/viewer3d';
 import { SliceView, type Axis } from './viewer/sliceView';
+import { PHANTOM_STRUCTURES } from './core/phantom';
+import {
+  assessDiff, defaultColor, MAX_STRUCTURES, prettyName, regionGrow, seedStats, STRUCT_CODE_OFFSET,
+  type StructureAlert, type StructureDef,
+} from './core/structures';
 
 // ---------------------------------------------------------------- utilidades DOM
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
@@ -65,7 +70,7 @@ function call<T extends WorkerResponse['type']>(
 }
 
 // ---------------------------------------------------------------- estado
-type Mode = 'navigate' | 'incision' | 'region' | 'measure';
+type Mode = 'navigate' | 'incision' | 'region' | 'measure' | 'grow';
 interface HistoryEntry {
   diff: Diff;
   text: string;
@@ -93,13 +98,30 @@ const state = {
   ],
   wl: { window: 400, level: 40 },
   overlay: 0.35,
+  /** estruturas nomeadas (volume de ids) */
+  structs: null as Uint8Array | null,
+  structDefs: [] as StructureDef[],
+  /** distância (mm) e id da estrutura crítica mais próxima, por voxel */
+  crit: null as { dist: Float32Array; nearest: Uint8Array } | null,
+  protect: null as Uint8Array | null,
+  seed: null as Vec3 | null,
 };
+
+const STRUCT_MESH_OFFSET = 1000;
+const structMeshDef = (s: StructureDef) => ({
+  id: STRUCT_MESH_OFFSET + s.id,
+  key: 'struct',
+  color: s.color,
+  opacity: s.opacity,
+  visible: s.visible,
+  paletteCode: STRUCT_CODE_OFFSET + s.id,
+});
 
 const viewer = new Viewer3D($('three'));
 const sliceViews: Record<Axis, SliceView> = {
-  axial: new SliceView($('c-axial') as HTMLCanvasElement, 'axial', (ijk) => setCursor(ijk)),
-  coronal: new SliceView($('c-coronal') as HTMLCanvasElement, 'coronal', (ijk) => setCursor(ijk)),
-  sagittal: new SliceView($('c-sagittal') as HTMLCanvasElement, 'sagittal', (ijk) => setCursor(ijk)),
+  axial: new SliceView($('c-axial') as HTMLCanvasElement, 'axial', (ijk) => slicePick(ijk)),
+  coronal: new SliceView($('c-coronal') as HTMLCanvasElement, 'coronal', (ijk) => slicePick(ijk)),
+  sagittal: new SliceView($('c-sagittal') as HTMLCanvasElement, 'sagittal', (ijk) => slicePick(ijk)),
 };
 
 function editCtx(): EditContext | null {
@@ -113,7 +135,7 @@ async function loadPhantom() {
   const r = await call<'volume'>({ type: 'phantom', spacing: 1.2 }, [], 'A gerar fantoma…');
   state.files = [];
   state.series = [];
-  await setVolume(r.volume);
+  await setVolume(r.volume, r.structs);
 }
 
 async function readFiles(files: File[]) {
@@ -151,8 +173,19 @@ async function loadDicom(seriesUID?: string) {
   await setVolume(r.volume);
 }
 
-async function setVolume(vol: Volume) {
+async function setVolume(vol: Volume, structs?: Uint8Array) {
   state.volume = vol;
+  state.structs = structs ?? new Uint8Array(vol.data.length);
+  state.structDefs = structs
+    ? PHANTOM_STRUCTURES.map((p, i) => ({
+        id: i + 1, name: p.name, color: defaultColor(p.name, i), visible: true, opacity: 1,
+        critical: p.critical, marginMm: 5, source: 'fantoma',
+      }))
+    : [];
+  state.crit = null;
+  state.protect = null;
+  state.seed = null;
+  renderStructures();
   state.labels = null;
   state.depth = null;
   state.history = [];
@@ -225,6 +258,10 @@ async function runSegmentation() {
     updateLayerVolumes();
     renderSlices();
     await remesh(state.defs.map((d) => d.id));
+    if (state.structDefs.length) {
+      await remeshStructs(state.structDefs.map((d) => d.id));
+      await updateCritical();
+    }
     for (const id of ['btn-stl-all', 'btn-shot', 'btn-reset'] as const) ($(id) as HTMLButtonElement).disabled = false;
   } catch (e) {
     toast(`Erro na segmentação: ${(e as Error).message}`);
@@ -246,9 +283,13 @@ async function remesh(ids: Iterable<number>) {
       const vol = state.volume;
       const labels = state.labels.slice();
       const smoothing = Number(($('p-smooth') as HTMLInputElement).value) || 0;
+      const structs = list.includes(LABEL_SKIN) && state.structs ? state.structs.slice() : undefined;
       const r = await call<'meshes'>(
-        { type: 'mesh', labels, dims: vol.dims, spacing: vol.spacing, origin: vol.origin, ids: list, smoothing },
-        [labels.buffer],
+        {
+          type: 'mesh', kind: 'tissue', labels, dims: vol.dims, spacing: vol.spacing, origin: vol.origin, ids: list, smoothing,
+          structs, visibleStructs: state.structDefs.filter((d) => d.visible).map((d) => d.id),
+        },
+        structs ? [labels.buffer, structs.buffer] : [labels.buffer],
         'A gerar malhas 3D…',
       );
       if (vol !== state.volume) break;
@@ -262,6 +303,229 @@ async function remesh(ids: Iterable<number>) {
   } finally {
     meshing = false;
   }
+}
+
+// ---------------------------------------------------------------- estruturas nomeadas
+async function remeshStructs(ids: number[]) {
+  const vol = state.volume;
+  if (!vol || !state.structs || !ids.length) return;
+  const structs = state.structs.slice();
+  const tissue = state.labels ? state.labels.slice() : undefined;
+  const smoothing = Math.max(0.6, (Number(($('p-smooth') as HTMLInputElement).value) || 0) * 0.8);
+  try {
+    const r = await call<'meshes'>(
+      { type: 'mesh', kind: 'struct', labels: structs, tissue, dims: vol.dims, spacing: vol.spacing, origin: vol.origin, ids, smoothing },
+      tissue ? [structs.buffer, tissue.buffer] : [structs.buffer],
+      'A gerar malhas das estruturas…',
+    );
+    if (vol !== state.volume) return;
+    for (const m of r.meshes) {
+      const def = state.structDefs.find((d) => d.id === m.id);
+      if (def) viewer.setMesh(structMeshDef(def), m.mesh);
+    }
+  } catch (e) {
+    toast(`Erro ao gerar estruturas: ${(e as Error).message}`);
+  }
+}
+
+/** Recalcula a máscara de proteção e o mapa de distâncias às estruturas críticas. */
+async function updateCritical() {
+  const vol = state.volume;
+  if (!vol || !state.structs) return;
+  const critical = state.structDefs.filter((d) => d.critical).map((d) => d.id);
+  const n = state.structs.length;
+  const crit = new Set(critical);
+  const protect = new Uint8Array(n);
+  for (let i = 0; i < n; i++) if (state.structs[i] && crit.has(state.structs[i])) protect[i] = 1;
+  state.protect = protect;
+  if (!critical.length) {
+    state.crit = null;
+    return;
+  }
+  const structs = state.structs.slice();
+  const r = await call<'critdist'>(
+    { type: 'critdist', structs, critical, maxMm: 40, dims: vol.dims, spacing: vol.spacing, origin: vol.origin },
+    [structs.buffer],
+    'A calcular distâncias às estruturas críticas…',
+  );
+  if (vol === state.volume) state.crit = { dist: r.dist, nearest: r.nearest };
+  updateToolUI();
+}
+
+function structVolumeCm3(id: number): number {
+  const vol = state.volume, st = state.structs;
+  if (!vol || !st) return 0;
+  let c = 0;
+  for (let i = 0; i < st.length; i++) if (st[i] === id) c++;
+  return (c * vol.spacing[0] * vol.spacing[1] * vol.spacing[2]) / 1000;
+}
+
+function renderStructures() {
+  const el = $('structs');
+  el.innerHTML = '';
+  if (!state.structDefs.length) {
+    el.innerHTML = '<p class="muted small">Sem estruturas. Importe segmentações NIfTI (ex.: TotalSegmentator) ou use o crescimento de região.</p>';
+  }
+  for (const d of state.structDefs) {
+    const row = document.createElement('div');
+    row.className = 'layer struct';
+    row.innerHTML = `
+      <input type="checkbox" ${d.visible ? 'checked' : ''} title="Mostrar/ocultar">
+      <input type="color" class="sw" value="${d.color}" title="Cor">
+      <span class="name"><input class="sname" value="${d.name.replace(/"/g, '&quot;')}" title="Nome"><span class="vol">${fmt(structVolumeCm3(d.id), 2)} cm³${d.critical ? ` · margem <input class="margin" type="number" min="0" step="1" value="${d.marginMm}"> mm` : ''}</span></span>
+      <label class="crit" title="Estrutura crítica: preservada na dissecção e com alertas"><input type="checkbox" ${d.critical ? 'checked' : ''}>⚠</label>
+      <button class="btn stl" title="Remover estrutura">✕</button>`;
+    const [vis, col, nameSpan, critLbl, del] = row.children as unknown as HTMLElement[];
+    (vis as HTMLInputElement).onchange = () => {
+      d.visible = (vis as HTMLInputElement).checked;
+      viewer.updateLabel(structMeshDef(d));
+      renderSlices();
+      remesh([LABEL_SKIN]);
+    };
+    (col as HTMLInputElement).oninput = () => {
+      d.color = (col as HTMLInputElement).value;
+      viewer.updateLabel(structMeshDef(d));
+      renderSlices();
+    };
+    (nameSpan.querySelector('.sname') as HTMLInputElement).onchange = (e) => (d.name = (e.target as HTMLInputElement).value);
+    const margin = nameSpan.querySelector('.margin') as HTMLInputElement | null;
+    if (margin) margin.onchange = () => (d.marginMm = Number(margin.value) || 0);
+    (critLbl.querySelector('input') as HTMLInputElement).onchange = (e) => {
+      d.critical = (e.target as HTMLInputElement).checked;
+      renderStructures();
+      updateCritical();
+    };
+    (del as HTMLButtonElement).onclick = () => {
+      if (!state.structs) return;
+      for (let i = 0; i < state.structs.length; i++) if (state.structs[i] === d.id) state.structs[i] = 0;
+      state.structDefs = state.structDefs.filter((x) => x !== d);
+      viewer.removeMesh(STRUCT_MESH_OFFSET + d.id);
+      renderStructures();
+      renderSlices();
+      updateCritical();
+      remesh([LABEL_SKIN]);
+    };
+    el.appendChild(row);
+  }
+  viewer.setPalette(state.structDefs.map(structMeshDef));
+}
+
+function nextStructId(): number {
+  let id = 1;
+  while (state.structDefs.some((d) => d.id === id)) id++;
+  return id;
+}
+
+async function importNifti(files: File[]) {
+  const vol = state.volume;
+  if (!vol || !state.structs) {
+    toast('Carregue primeiro a TAC/RM do doente.');
+    return;
+  }
+  const list = files.filter((f) => /\.nii(\.gz)?$/i.test(f.name));
+  if (!list.length) {
+    toast('Nenhum ficheiro .nii / .nii.gz selecionado.');
+    return;
+  }
+  const data = await Promise.all(list.map(async (f) => ({ name: f.name, data: await f.arrayBuffer() })));
+  const structs = state.structs.slice();
+  const r = await call<'nifti'>(
+    {
+      type: 'nifti', files: data, structs, nextId: nextStructId(), maxStructures: MAX_STRUCTURES,
+      dims: vol.dims, spacing: vol.spacing, origin: vol.origin,
+    },
+    [...data.map((d) => d.data), structs.buffer],
+    'A importar segmentações…',
+  );
+  state.structs = r.structs;
+  for (const a of r.added) {
+    const { name, critical } = prettyName(a.rawName);
+    state.structDefs.push({ id: a.id, name, color: defaultColor(name, a.id), visible: true, opacity: 1, critical, marginMm: 5, source: a.rawName });
+  }
+  for (const sk of r.skipped) toast(sk);
+  renderStructures();
+  renderSlices();
+  toast(`${r.added.length} estruturas importadas.`, true);
+  await remeshStructs(r.added.map((a) => a.id));
+  await updateCritical();
+  remesh([LABEL_SKIN]);
+}
+
+/** Clique numa vista 2D: no modo "crescimento" define a semente; senão move o cursor. */
+function slicePick(ijk: Vec3) {
+  if (state.mode === 'grow') {
+    state.seed = ijk.map((x) => Math.round(x)) as Vec3;
+    const st = seedStats(state.volume!, state.seed);
+    $('g-info').textContent = `Semente: ${fmt(st.mean, 0)} ± ${fmt(st.sd, 0)} (intensidade local)`;
+    previewGrow();
+  }
+  setCursor(ijk);
+}
+
+let growPreview: Int32Array | null = null;
+function previewGrow() {
+  const vol = state.volume;
+  if (!vol || !state.seed) return;
+  const tol = Number(($('g-tol') as HTMLInputElement).value) || 80;
+  const radius = Number(($('g-radius') as HTMLInputElement).value) || 60;
+  const st = seedStats(vol, state.seed);
+  growPreview = regionGrow(vol, state.seed, { lo: st.mean - tol, hi: st.mean + tol, maxRadiusMm: radius, occupied: state.structs ?? undefined });
+  const cm3 = (growPreview.length * vol.spacing[0] * vol.spacing[1] * vol.spacing[2]) / 1000;
+  $('tool-info').textContent = growPreview.length
+    ? `Pré-visualização: ${fmt(cm3, 2)} cm³ (${growPreview.length} voxels). Enter = criar estrutura.`
+    : 'A semente está fora do intervalo ou numa estrutura já existente.';
+  ($('btn-apply') as HTMLButtonElement).disabled = !growPreview.length;
+  ($('btn-cancel') as HTMLButtonElement).disabled = false;
+  renderSlices();
+}
+
+async function applyGrow() {
+  if (!growPreview?.length || !state.structs) return;
+  if (state.structDefs.length >= MAX_STRUCTURES) {
+    toast('Limite de estruturas atingido.');
+    return;
+  }
+  const id = nextStructId();
+  for (const i of growPreview) state.structs[i] = id;
+  const name = ($('g-name') as HTMLInputElement).value.trim() || `Estrutura ${id}`;
+  const critical = ($('g-crit') as HTMLInputElement).checked;
+  state.structDefs.push({ id, name, color: defaultColor(name, id), visible: true, opacity: 1, critical, marginMm: 5, source: 'crescimento de região' });
+  growPreview = null;
+  state.seed = null;
+  renderStructures();
+  renderSlices();
+  await remeshStructs([id]);
+  await updateCritical();
+  remesh([LABEL_SKIN]);
+  toast(`Estrutura "${name}" criada.`, true);
+}
+
+function alertsHtml(alerts: StructureAlert[]): string {
+  return alerts
+    .map((a) =>
+      a.severity === 'lesão'
+        ? `<div class="alert bad">⛔ ${a.name}: atingida (${fmt(a.injuredMm3 / 1000, 2)} cm³)</div>`
+        : `<div class="alert warn">⚠ ${a.name}: a ${fmt(a.minDistMm, 1)} mm (margem ${state.structDefs.find((d) => d.id === a.id)?.marginMm ?? 0} mm)</div>`,
+    )
+    .join('');
+}
+
+/** Estrutura crítica mais próxima de um conjunto de pontos (LPS). */
+function nearestCritical(pts: Vec3[]): { name: string; dist: number } | null {
+  const vol = state.volume, cd = state.crit;
+  if (!vol || !cd) return null;
+  let best: { name: string; dist: number } | null = null;
+  for (const p of pts) {
+    const i = Math.round((p[0] - vol.origin[0]) / vol.spacing[0]);
+    const j = Math.round((p[1] - vol.origin[1]) / vol.spacing[1]);
+    const k = Math.round((p[2] - vol.origin[2]) / vol.spacing[2]);
+    if (i < 0 || j < 0 || k < 0 || i >= vol.dims[0] || j >= vol.dims[1] || k >= vol.dims[2]) continue;
+    const idx = i + vol.dims[0] * (j + vol.dims[1] * k);
+    const id = cd.nearest[idx];
+    if (!id) continue;
+    if (!best || cd.dist[idx] < best.dist) best = { name: state.structDefs.find((d) => d.id === id)?.name ?? '?', dist: cd.dist[idx] };
+  }
+  return best;
 }
 
 // ---------------------------------------------------------------- camadas
@@ -417,8 +681,24 @@ function renderSlices() {
     const vol = state.volume;
     if (!vol) return;
     const marks = state.points.map((p) => p.p);
+    const structColors = new Map<number, [number, number, number]>();
+    for (const d of state.structDefs)
+      if (d.visible) {
+        const c = parseInt(d.color.slice(1), 16);
+        structColors.set(d.id, [(c >> 16) & 255, (c >> 8) & 255, c & 255]);
+      }
+    // pré-visualização do crescimento de região: id temporário 255
+    let structs = state.structs;
+    if (state.mode === 'grow' && growPreview?.length && structs) {
+      structs = structs.slice();
+      for (const i of growPreview) structs[i] = 255;
+      structColors.set(255, [255, 255, 255]);
+    }
     for (const sv of Object.values(sliceViews))
-      sv.render({ volume: vol, labels: state.labels, cursor: state.cursor, window: state.wl.window, level: state.wl.level, overlay: state.overlay, marks });
+      sv.render({
+        volume: vol, labels: state.labels, cursor: state.cursor, window: state.wl.window, level: state.wl.level,
+        overlay: state.overlay, marks, structs, structColors, seed: state.mode === 'grow' ? state.seed : null,
+      });
   });
 }
 
@@ -437,12 +717,23 @@ function pickOptions(): PickOptions {
   return { pickable, clipTest };
 }
 
+function cancelTool() {
+  state.points = [];
+  state.seed = null;
+  growPreview = null;
+  drawOverlay();
+  updateToolUI();
+}
+
 function setMode(m: Mode) {
   state.mode = m;
   state.points = [];
+  state.seed = null;
+  growPreview = null;
   document.querySelectorAll<HTMLButtonElement>('.mode').forEach((b) => b.classList.toggle('active', b.dataset.mode === m));
   document.querySelectorAll<HTMLElement>('.tool').forEach((t) => t.classList.toggle('hidden', t.dataset.tool !== m));
-  $('viewport').classList.toggle('picking', m !== 'navigate');
+  $('viewport').classList.toggle('picking', m !== 'navigate' && m !== 'grow');
+  $('slices').classList.toggle('seeding', m === 'grow');
   updateToolUI();
   drawOverlay();
 }
@@ -463,9 +754,23 @@ function updateToolUI() {
   ($('btn-redo') as HTMLButtonElement).disabled = !state.history.some((h) => h.undone);
   let info = '';
   if (state.mode === 'incision') info = n ? `${n} pontos · comprimento ${fmt(polylineLength(densePath(false)))} mm` : 'Clique na pele para iniciar o traçado.';
+  if ((state.mode === 'incision' || state.mode === 'region') && n) {
+    // proximidade às estruturas críticas ao longo do traçado e em profundidade
+    const depth = Number(($(state.mode === 'incision' ? 'i-depth' : 'r-depth') as HTMLInputElement).value) || 0;
+    const pts: Vec3[] = [];
+    for (const q of densePath(state.mode === 'region'))
+      for (let t = 0; t <= depth; t += 2) pts.push([q.p[0] - q.n[0] * t, q.p[1] - q.n[1] * t, q.p[2] - q.n[2] * t]);
+    const nc = nearestCritical(pts);
+    if (nc && nc.dist < 40) info += ` · ${nc.dist < 5 ? '⚠ ' : ''}${nc.name} a ${fmt(nc.dist, 1)} mm`;
+  }
   if (state.mode === 'region') info = n ? `${n} pontos · área ≈ ${fmt(contourArea(state.points) / 100, 2)} cm²` : 'Clique na superfície para contornar a região.';
   if (state.mode === 'measure') info = n === 1 ? 'Clique no segundo ponto.' : state.measurements.length ? `Última medição: ${fmt(length(sub(state.measurements.at(-1)!.b, state.measurements.at(-1)!.a)))} mm` : '';
   if (state.mode === 'navigate') info = 'Arraste para rodar, roda do rato para zoom, botão direito para deslocar. Clique na superfície para posicionar os cortes 2D.';
+  if (state.mode === 'grow') {
+    ($('btn-apply') as HTMLButtonElement).disabled = !growPreview?.length;
+    ($('btn-cancel') as HTMLButtonElement).disabled = !state.seed;
+    info = growPreview?.length ? $('tool-info').textContent ?? '' : 'Clique numa vista 2D (axial/coronal/sagital) dentro da estrutura para definir a semente.';
+  }
   $('tool-info').textContent = info;
 }
 
@@ -518,8 +823,13 @@ const PRESETS: Record<string, { tissues: number[]; mode: 'remove' | 'mirror'; de
 };
 
 function applyTool() {
+  if (state.mode === 'grow') {
+    applyGrow();
+    return;
+  }
   const ctx = editCtx();
   if (!ctx) return;
+  const protect = ($('protect') as HTMLInputElement).checked ? state.protect ?? undefined : undefined;
   let diff: Diff | null = null;
   let text = '';
   const vv = (d: Diff) => diffVolumeMm3(ctx, d) / 1000;
@@ -530,6 +840,7 @@ function applyTool() {
       widthTop: Number(($('i-top') as HTMLInputElement).value),
       widthBottom: Number(($('i-bottom') as HTMLInputElement).value),
       stopAtBone: ($('i-bone') as HTMLInputElement).checked,
+      protect,
     };
     diff = carveIncision(ctx, path, o);
     text = `Incisão de ${fmt(polylineLength(path))} mm, profundidade ${o.depth} mm <span class="m">(${fmt(vv(diff), 2)} cm³)</span>`;
@@ -538,7 +849,7 @@ function applyTool() {
     const depth = Number(($('r-depth') as HTMLInputElement).value);
     const tissues = selectedTissues();
     const area = contourArea(state.points) / 100;
-    diff = regionEdit(ctx, state.points, { depth, tissues, mode, midX: state.midX });
+    diff = regionEdit(ctx, state.points, { depth, tissues, mode, midX: state.midX, protect });
     const names = state.defs.filter((d) => tissues.has(d.id)).map((d) => d.name.split(' ')[0].toLowerCase()).join(', ');
     text =
       mode === 'remove'
@@ -553,6 +864,16 @@ function applyTool() {
     updateToolUI();
     return;
   }
+  // estruturas críticas atingidas ou dentro da margem
+  if (state.structs && state.structDefs.length) {
+    const v = state.volume!;
+    const alerts = assessDiff(diff, state.structs, state.crit, state.structDefs, v.spacing[0] * v.spacing[1] * v.spacing[2]);
+    if (alerts.length) {
+      text += alertsHtml(alerts);
+      const worst = alerts[0];
+      toast(worst.severity === 'lesão' ? `Atenção: ${worst.name} atingida pela operação.` : `Atenção: ${worst.name} a ${fmt(worst.minDistMm, 1)} mm.`);
+    } else if (protect) text += ' <span class="m ok">· estruturas críticas preservadas</span>';
+  }
   // descarta operações desfeitas (novo ramo)
   state.history = state.history.filter((h) => !h.undone);
   state.history.push({ diff, text, undone: false });
@@ -566,6 +887,12 @@ function afterEdit(diff: Diff) {
   updateToolUI();
   // a superfície corporal (pele) muda sempre que algum tecido muda
   remesh(new Set([...diffLabels(diff), LABEL_SKIN]));
+  // estruturas atravessadas pela operação (partes ressecadas deixam de ser desenhadas)
+  if (state.structs) {
+    const touched = new Set<number>();
+    for (const i of diff.indices) if (state.structs[i]) touched.add(state.structs[i]);
+    if (touched.size) remeshStructs([...touched]);
+  }
 }
 
 function undo() {
@@ -599,6 +926,7 @@ function resetAll() {
   updateToolUI();
   touched.add(LABEL_SKIN);
   remesh(touched);
+  if (state.structDefs.length) remeshStructs(state.structDefs.map((d) => d.id));
 }
 
 function renderLog() {
@@ -657,11 +985,7 @@ window.addEventListener('keydown', (e) => {
   const tag = (e.target as HTMLElement).tagName;
   if (tag === 'INPUT' || tag === 'SELECT') return;
   if (e.key === 'Enter') applyTool();
-  else if (e.key === 'Escape') {
-    state.points = [];
-    drawOverlay();
-    updateToolUI();
-  } else if (e.key === 'Backspace') {
+  else if (e.key === 'Escape') cancelTool(); else if (e.key === 'Backspace') {
     state.points.pop();
     drawOverlay();
     updateToolUI();
@@ -703,11 +1027,10 @@ document.querySelectorAll<HTMLButtonElement>('.chip').forEach(
     }),
 );
 $('btn-apply').onclick = () => applyTool();
-$('btn-cancel').onclick = () => {
-  state.points = [];
-  drawOverlay();
-  updateToolUI();
-};
+$('btn-cancel').onclick = () => cancelTool();
+($('in-nifti') as HTMLInputElement).onchange = (e) =>
+  importNifti([...((e.target as HTMLInputElement).files ?? [])]).catch((er) => toast(er.message));
+for (const id of ['g-tol', 'g-radius']) ($(id) as HTMLInputElement).onchange = () => previewGrow();
 $('btn-undo').onclick = () => undo();
 $('btn-redo').onclick = () => redo();
 $('btn-reset').onclick = () => resetAll();
@@ -767,7 +1090,8 @@ renderLog();
 setMode('navigate');
 
 // API mínima para testes automáticos
-(window as any).surgiplan = { state, viewer, loadPhantom, applyTool, setMode, undo, raymarch, editCtx };
+(window as any).surgiplan = { state, viewer, loadPhantom, applyTool, setMode, undo, raymarch, editCtx, slicePick };
 
 // arranque automático com o fantoma (?demo)
 if (new URLSearchParams(location.search).has('demo')) loadPhantom().catch((e) => toast(e.message));
+$('btn-grow').onclick = () => setMode('grow');

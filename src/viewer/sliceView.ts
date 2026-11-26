@@ -11,6 +11,11 @@ export interface SliceState {
   window: number;
   level: number;
   overlay: number; // opacidade da sobreposição de tecidos (0..1)
+  /** estruturas nomeadas: volume de ids e cor RGB de cada id visível */
+  structs?: Uint8Array | null;
+  structColors?: Map<number, [number, number, number]>;
+  /** semente do crescimento de região (índices) */
+  seed?: [number, number, number] | null;
   marks: Vec3[]; // pontos (LPS) a mostrar
 }
 
@@ -108,6 +113,15 @@ export class SliceView {
             b = b * (1 - ov) + c[2] * ov;
           }
         }
+        if (s.structs && s.structColors) {
+          const sid = s.structs[idx];
+          const c = sid ? s.structColors.get(sid) : undefined;
+          if (c) {
+            r = r * 0.35 + c[0] * 0.65;
+            gg = gg * 0.35 + c[1] * 0.65;
+            b = b * 0.35 + c[2] * 0.65;
+          }
+        }
         const o = (v * W + u) * 4;
         px[o] = r;
         px[o + 1] = gg;
@@ -127,6 +141,15 @@ export class SliceView {
     this.ctx.moveTo(0, cv);
     this.ctx.lineTo(W, cv);
     this.ctx.stroke();
+    // semente do crescimento de região
+    if (s.seed && Math.abs(s.seed[a.w] - w) < 1) {
+      this.ctx.strokeStyle = '#ffffff';
+      this.ctx.lineWidth = Math.max(1, W / 200);
+      const su = s.seed[a.u] + 0.5, sv = (a.flipV ? H - 1 - s.seed[a.v] : s.seed[a.v]) + 0.5;
+      this.ctx.beginPath();
+      this.ctx.arc(su, sv, Math.max(3, W / 60), 0, Math.PI * 2);
+      this.ctx.stroke();
+    }
     // marcas (pontos de incisão/contorno) perto deste corte
     this.ctx.fillStyle = '#ff4fd8';
     for (const m of s.marks) {

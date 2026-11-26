@@ -1,6 +1,7 @@
 import { surfaceNets, taubinSmooth, type MeshData } from './surfaceNets';
 import { LABEL_BONE, LABEL_FAT, LABEL_RECON, LABEL_SKIN, LABEL_SOFT } from './labels';
 import { gaussianBlur3D, labelBBox, type Dims, type Vec3 } from './volume';
+import { STRUCT_CODE_OFFSET } from './structures';
 
 /**
  * Gera a malha de um tecido: máscara binária → desfoque gaussiano → isosuperfície 0.5.
@@ -13,6 +14,8 @@ export function meshLabel(
   origin: Vec3,
   ids: number[],
   smoothing: number,
+  /** se dado, só conta voxels onde mask != 0 (ex.: estruturas sem a parte ressecada) */
+  mask?: Uint8Array,
 ): MeshData {
   // caixa envolvente combinada
   let bb: { min: Vec3; max: Vec3 } | null = null;
@@ -43,7 +46,8 @@ export function meshLabel(
       for (let i = 0; i < sub[0]; i++, q++) {
         const gi = sx + i;
         if (gi < 0 || gj < 0 || gk < 0 || gi >= nx || gj >= ny || gk >= dims[2]) continue;
-        if (idSet[labels[gi + nx * (gj + ny * gk)]]) field[q] = 1;
+        const gidx = gi + nx * (gj + ny * gk);
+        if (idSet[labels[gidx]] && (!mask || mask[gidx])) field[q] = 1;
       }
     }
   }
@@ -65,6 +69,9 @@ export function meshBody(
   spacing: Vec3,
   origin: Vec3,
   smoothing: number,
+  /** estruturas visíveis: um voxel exposto de uma estrutura pinta o vértice com a cor dela */
+  structs?: Uint8Array,
+  visibleStructs?: Set<number>,
 ): { mesh: MeshData; vertexLabels: Uint8Array } {
   const mesh = meshLabel(labels, dims, spacing, origin, BODY_LABELS, smoothing);
   const nv = mesh.positions.length / 3;
@@ -82,9 +89,12 @@ export function meshBody(
       const j = Math.round((py - qy * t * h - origin[1]) / spacing[1]);
       const k = Math.round((pz - qz * t * h - origin[2]) / spacing[2]);
       if (i < 0 || j < 0 || k < 0 || i >= nx || j >= ny || k >= nz) continue;
-      const l = labels[i + nx * (j + ny * k)];
+      const idx = i + nx * (j + ny * k);
+      const l = labels[idx];
       if (isBody[l]) {
-        found = l;
+        const sid = structs ? structs[idx] : 0;
+        // a pele intacta nunca é pintada com a cor de uma estrutura
+        found = sid && l !== LABEL_SKIN && visibleStructs?.has(sid) ? STRUCT_CODE_OFFSET + sid : l;
         break;
       }
     }

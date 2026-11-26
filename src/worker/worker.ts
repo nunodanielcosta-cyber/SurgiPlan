@@ -2,7 +2,8 @@
 import { buildVolumeFromSlices, parseDicomSlice, summarizeSeries, type DicomSlice } from '../core/dicom';
 import { meshBody, meshLabel } from '../core/meshing';
 import { LABEL_SKIN } from '../core/labels';
-import { makePhantom } from '../core/phantom';
+import { makePhantomWithStructures } from '../core/phantom';
+import { criticalDistance, readNiftiToGrid } from '../core/structures';
 import { segment } from '../core/segmentation';
 import { configureWasm } from '../core/codecs';
 import openjpegWasmUrl from '@cornerstonejs/codec-openjpeg/decodewasm?url';
@@ -25,8 +26,8 @@ ctx.onmessage = async (ev: MessageEvent<WorkerRequest>) => {
     switch (req.type) {
       case 'phantom': {
         progress('A gerar fantoma de demonstração…');
-        const volume = makePhantom(req.spacing);
-        post({ id: req.id, type: 'volume', volume, series: [], selected: '', warnings: [] }, [volume.data.buffer]);
+        const { volume, structs } = makePhantomWithStructures(req.spacing);
+        post({ id: req.id, type: 'volume', volume, series: [], selected: '', warnings: [], structs }, [volume.data.buffer, structs.buffer]);
         break;
       }
       case 'dicom': {
@@ -60,21 +61,64 @@ ctx.onmessage = async (ev: MessageEvent<WorkerRequest>) => {
         break;
       }
       case 'mesh': {
+        const visible = new Set(req.visibleStructs ?? []);
         const meshes = req.ids.map((id) => {
-          progress(`A gerar malha 3D (${id})…`);
-          if (id === LABEL_SKIN) {
-            // a "pele" é a superfície corporal contínua, colorida por tecido
-            const b = meshBody(req.labels, req.dims, req.spacing, req.origin, req.smoothing);
+          progress(`A gerar malha 3D (${req.kind === 'struct' ? 'estrutura ' : ''}${id})…`);
+          if (req.kind === 'tissue' && id === LABEL_SKIN) {
+            // a "pele" é a superfície corporal contínua, colorida por tecido (e estruturas expostas)
+            const b = meshBody(req.labels, req.dims, req.spacing, req.origin, req.smoothing, req.structs, visible);
             return { id, mesh: b.mesh, vertexLabels: b.vertexLabels };
           }
-          return { id, mesh: meshLabel(req.labels, req.dims, req.spacing, req.origin, [id], req.smoothing) };
+          return { id, mesh: meshLabel(req.labels, req.dims, req.spacing, req.origin, [id], req.smoothing, req.tissue) };
         });
         const transfer: Transferable[] = [];
         for (const m of meshes) {
           transfer.push(m.mesh.positions.buffer, m.mesh.normals.buffer, m.mesh.indices.buffer);
           if (m.vertexLabels) transfer.push(m.vertexLabels.buffer);
         }
-        post({ id: req.id, type: 'meshes', meshes }, transfer);
+        post({ id: req.id, type: 'meshes', kind: req.kind, meshes }, transfer);
+        break;
+      }
+      case 'nifti': {
+        const structs = req.structs;
+        const added: { id: number; rawName: string; voxels: number }[] = [];
+        const skipped: string[] = [];
+        let next = req.nextId;
+        for (let f = 0; f < req.files.length; f++) {
+          const file = req.files[f];
+          progress(`A importar ${file.name} (${f + 1}/${req.files.length})…`);
+          let r;
+          try {
+            r = readNiftiToGrid(file.data, req);
+          } catch (e) {
+            skipped.push(`${file.name}: ${(e as Error).message}`);
+            continue;
+          }
+          if (r.maxLabel === 0) continue; // máscara vazia nesta região
+          const values = r.maxLabel === 1 ? [1] : [...new Set(r.values)].filter((v) => v > 0).sort((a, b) => a - b);
+          for (const v of values) {
+            if (next > req.maxStructures) {
+              skipped.push(`${file.name}: limite de estruturas atingido`);
+              break;
+            }
+            let count = 0;
+            for (let i = 0; i < structs.length; i++)
+              if (r.values[i] === v) {
+                structs[i] = next;
+                count++;
+              }
+            if (!count) continue;
+            added.push({ id: next, rawName: values.length > 1 ? `${file.name} #${v}` : file.name, voxels: count });
+            next++;
+          }
+        }
+        post({ id: req.id, type: 'nifti', structs, added, skipped }, [structs.buffer]);
+        break;
+      }
+      case 'critdist': {
+        progress('A calcular distâncias às estruturas críticas…');
+        const { dist, nearest } = criticalDistance(req.structs, new Set(req.critical), req.dims, req.spacing, req.maxMm);
+        post({ id: req.id, type: 'critdist', dist, nearest }, [dist.buffer, nearest.buffer]);
         break;
       }
     }

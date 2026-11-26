@@ -3,7 +3,17 @@ import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { STLExporter } from 'three/examples/jsm/exporters/STLExporter.js';
 import type { MeshData } from '../core/surfaceNets';
 import type { Vec3 } from '../core/volume';
-import type { LabelDef } from '../core/labels';
+/** Descrição de uma malha: tecido (id 1..6) ou estrutura (id 1000+n). */
+export interface MeshDef {
+  id: number;
+  key: string;
+  color: string;
+  opacity: number;
+  visible: boolean;
+  /** código usado nas cores por vértice da superfície corporal (por omissão = id) */
+  paletteCode?: number;
+}
+type LabelDef = MeshDef;
 
 /**
  * Cena 3D. As malhas estão em mm no referencial LPS dentro de `patient`,
@@ -111,7 +121,7 @@ export class Viewer3D {
   }
 
   setPalette(defs: LabelDef[]) {
-    for (const d of defs) this.palette.set(d.id, new THREE.Color(d.color));
+    for (const d of defs) this.palette.set(d.paletteCode ?? d.id, new THREE.Color(d.color));
     this.recolor();
   }
 
@@ -163,7 +173,8 @@ export class Viewer3D {
         metalness: 0.0,
         side: THREE.DoubleSide,
       });
-      patchBackfaceBias(mat);
+      // estruturas: ligeiramente à frente, para ganharem à superfície corporal quando expostas
+      patchBackfaceBias(mat, 0.35, def.key === 'struct' ? 0.3 : 0);
       this.materials.set(def.id, mat);
     }
     mat.vertexColors = !!vertexLabels;
@@ -189,9 +200,10 @@ export class Viewer3D {
   }
 
   updateLabel(def: LabelDef) {
-    const prev = this.palette.get(def.id);
+    const code = def.paletteCode ?? def.id;
+    const prev = this.palette.get(code);
     if (!prev || prev.getHexString() !== new THREE.Color(def.color).getHexString()) {
-      this.palette.set(def.id, new THREE.Color(def.color));
+      this.palette.set(code, new THREE.Color(def.color));
       this.recolor();
     }
     const mat = this.materials.get(def.id);
@@ -204,13 +216,19 @@ export class Viewer3D {
     this.needsRender = true;
   }
 
-  clearMeshes() {
-    for (const m of this.meshes.values()) {
+  clearMeshes(filter: (id: number) => boolean = () => true) {
+    for (const [id, m] of [...this.meshes]) {
+      if (!filter(id)) continue;
       m.geometry.dispose();
       this.patient.remove(m);
+      this.meshes.delete(id);
+      this.vertexLabels.delete(id);
     }
-    this.meshes.clear();
     this.needsRender = true;
+  }
+
+  removeMesh(id: number) {
+    this.clearMeshes((x) => x === id);
   }
 
   /** Planos de corte em LPS: mantém os pontos com sign*(p[axis] − value) ≤ 0. */
@@ -330,7 +348,9 @@ export class Viewer3D {
  * "por dentro" e as duas malhas lutam pela profundidade (z-fighting). Aproximamos ligeiramente
  * da câmara as faces traseiras (o interior do tecido onde o plano de corte passa), que assim ganham.
  */
-function patchBackfaceBias(mat: THREE.Material, biasMm = 0.35) {
+function patchBackfaceBias(mat: THREE.Material, biasMm = 0.35, frontBiasMm = 0) {
+  // o three.js partilha programas pelo texto do onBeforeCompile: distinguir pelos parâmetros
+  mat.customProgramCacheKey = () => `depthbias:${biasMm}:${frontBiasMm}`;
   mat.onBeforeCompile = (shader) => {
     shader.fragmentShader =
       'uniform mat4 projectionMatrix;\n' +
@@ -339,7 +359,8 @@ function patchBackfaceBias(mat: THREE.Material, biasMm = 0.35) {
         `#include <dithering_fragment>
         {
           vec3 vp = -vViewPosition;
-          if (!gl_FrontFacing) vp *= max(0.0, 1.0 - ${biasMm.toFixed(3)} / max(length(vp), 1e-3));
+          float b = gl_FrontFacing ? ${frontBiasMm.toFixed(3)} : ${biasMm.toFixed(3)};
+          vp *= max(0.0, 1.0 - b / max(length(vp), 1e-3));
           vec4 cp = projectionMatrix * vec4(vp, 1.0);
           gl_FragDepth = 0.5 * (cp.z / cp.w) + 0.5;
         }`,
