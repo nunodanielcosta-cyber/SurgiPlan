@@ -64,6 +64,7 @@ export class FibulaTool {
     ($('fb-stl-segs') as HTMLButtonElement).disabled = false;
     ($('fb-stl-guide') as HTMLButtonElement).disabled = false;
     ($('fb-clear') as HTMLButtonElement).disabled = false;
+    ($('fb-apply') as HTMLButtonElement).disabled = false;
     this.d.log(
       `Reconstrução com fíbula: ${p.lengths.length} segmento(s) (${p.lengths.map((l) => fmt(l, 0)).join(' + ')} mm = ${fmt(p.totalLength, 0)} mm)` +
         `<span class="m"> · cunhas ${p.wedgeAngles.map((a) => fmt(a, 0) + '°').join(', ') || '—'} · desvio máx. ${fmt(p.maxDevMm, 1)} mm</span>`,
@@ -130,6 +131,6 @@ export class FibulaTool {
     this.plan = null;
     this.d.viewer.clearCustom('fibula-');
     $('fb-report').innerHTML = '';
-    for (const id of ['fb-stl-segs', 'fb-stl-guide', 'fb-clear']) ($(id) as HTMLButtonElement).disabled = true;
+    for (const id of ['fb-stl-segs', 'fb-stl-guide', 'fb-clear', 'fb-apply']) ($(id) as HTMLButtonElement).disabled = true;
   }
 }

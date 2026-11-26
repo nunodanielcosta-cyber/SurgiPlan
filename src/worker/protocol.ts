@@ -31,7 +31,18 @@ export type WorkerRequest =
       nextId: number;
       maxStructures: number;
     } & Grid)
-  | ({ id: number; type: 'critdist'; structs: Uint8Array; critical: number[]; maxMm: number } & Grid);
+  | ({ id: number; type: 'critdist'; structs: Uint8Array; critical: number[]; maxMm: number } & Grid)
+  | {
+      id: number;
+      type: 'aiInput';
+      /** caixa LPS da região a segmentar */
+      lo: Volume['origin'];
+      hi: Volume['origin'];
+      spacingZYX: [number, number, number];
+      normalization: import('../ai/manifest').ModelManifest['normalization'];
+      /** volume de trabalho (usado quando não há cortes DICOM originais, ex.: fantoma) */
+      fallback?: Volume;
+    };
 
 export type WorkerResponse =
   | { id: number; type: 'progress'; message: string }
@@ -48,4 +59,5 @@ export type WorkerResponse =
   | { id: number; type: 'segmented'; labels: Uint8Array; depth: Uint16Array }
   | { id: number; type: 'meshes'; kind: 'tissue' | 'struct'; meshes: { id: number; mesh: MeshData; vertexLabels?: Uint8Array }[] }
   | { id: number; type: 'nifti'; structs: Uint8Array; added: { id: number; rawName: string; voxels: number }[]; skipped: string[] }
-  | { id: number; type: 'critdist'; dist: Float32Array; nearest: Uint8Array };
+  | { id: number; type: 'critdist'; dist: Float32Array; nearest: Uint8Array }
+  | { id: number; type: 'aiInput'; input: Float32Array; grid: import('../ai/preprocess').ModelGrid; fromOriginal: boolean };

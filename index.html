@@ -38,6 +38,14 @@
             <span class="lbl">Série</span>
             <select id="sel-series"></select>
           </div>
+          <div class="row plan-row">
+            <button class="btn" id="btn-save-plan" title="Guarda segmentação, edições, estruturas, retalhos, fíbula, guias e placa">Guardar plano</button>
+            <label class="btn" title="Abrir um ficheiro .surgiplan">
+              Abrir plano…
+              <input id="in-plan" type="file" accept=".surgiplan" hidden />
+            </label>
+            <label class="chk-row row" title="Inclui a imagem no ficheiro: abre sem precisar do DICOM (ficheiro maior)"><input type="checkbox" id="plan-img" /> incluir imagem</label>
+          </div>
           <p id="vol-info" class="muted">Arraste para aqui uma pasta DICOM (TAC ou RM), ou carregue o fantoma.</p>
         </section>
 
@@ -74,6 +82,33 @@
             </label>
             <button class="btn" data-mode="grow" id="btn-grow" title="Criar estrutura a partir de um clique numa vista 2D">Crescimento de região</button>
           </div>
+          <details id="ai-panel" class="ai">
+            <summary>Segmentação automática (IA)</summary>
+            <label class="col">Modelo <select id="ai-model"></select></label>
+            <p class="muted small" id="ai-desc"></p>
+            <p class="small" id="ai-status"></p>
+            <div class="row">
+              <label class="btn" title="Ficheiro .onnx (e, opcionalmente, o manifesto .json) exportado com tools/export_nnunet_onnx.py">
+                Carregar modelo…
+                <input id="ai-file" type="file" multiple accept=".onnx,.json" hidden />
+              </label>
+              <select id="ai-backend" title="Motor de cálculo">
+                <option value="auto">Automático (WebGPU → WASM)</option>
+                <option value="webgpu">WebGPU</option>
+                <option value="wasm">WebAssembly (CPU)</option>
+              </select>
+            </div>
+            <div class="grid2">
+              <label>Região axial de (z, mm) <input type="number" id="ai-z0" step="5" /></label>
+              <label>até (z, mm) <input type="number" id="ai-z1" step="5" /></label>
+            </div>
+            <p class="muted small" id="ai-est"></p>
+            <div class="row">
+              <button class="btn primary" id="ai-run">Segmentar com IA</button>
+              <button class="btn" id="ai-cancel" disabled>Cancelar</button>
+            </div>
+            <div id="ai-progress" class="hidden"><progress id="ai-prog" max="1" value="0"></progress><span class="muted small" id="ai-pstat"></span></div>
+          </details>
           <div id="structs"></div>
         </section>
 
@@ -89,6 +124,7 @@
             <button data-mode="incision" class="mode" title="Clique na pele para traçar a incisão">Incisão</button>
             <button data-mode="region" class="mode" title="Contorne uma região para dissecar, ressecar ou reconstruir">Região</button>
             <button data-mode="flap" class="mode" title="Retalhos locais: avanço, rotação, romboide">Retalho</button>
+            <button data-mode="mandible" class="mode" title="Osteotomias mandibulares, guias de corte e placa de reconstrução">Mandíbula</button>
             <button data-mode="fibula" class="mode" title="Reconstrução mandibular com retalho livre de fíbula">Fíbula</button>
             <button data-mode="measure" class="mode" title="Dois cliques para medir">Medir</button>
           </div>
@@ -157,6 +193,31 @@
             <p id="f-metrics" class="info"></p>
           </div>
 
+          <div class="tool hidden" data-tool="mandible">
+            <p class="muted small">Clique sobre a face vestibular da mandíbula (atravessa os tecidos moles): 1.º ponto = osteotomia proximal, último = osteotomia distal; pontos intermédios seguem o segmento. Os planos de corte (vermelho) ficam perpendiculares ao eixo do osso.</p>
+            <div class="grid2">
+              <label>Raio do segmento (mm) <input type="number" id="mb-radius" value="22" step="1" min="8" /></label>
+              <label>Meia-altura da fenda (mm) <input type="number" id="mb-slot" value="9" step="0.5" min="3" /></label>
+              <label>Espessura do guia (mm) <input type="number" id="mb-thick" value="3" step="0.5" min="1.5" /></label>
+              <label>Placa: largura (mm) <input type="number" id="mb-pw" value="7" step="0.5" min="4" /></label>
+              <label>Placa: espessura (mm) <input type="number" id="mb-pt" value="2.4" step="0.1" min="1" /></label>
+              <label>Placa: passo dos furos (mm) <input type="number" id="mb-ph" value="7" step="0.5" min="4" /></label>
+            </div>
+            <div class="row">
+              <button class="btn" id="mb-resect" disabled>1 · Ressecar segmento</button>
+              <button class="btn" id="mb-guides" disabled>2 · Guias de corte</button>
+              <button class="btn" id="mb-plate" disabled>3 · Placa</button>
+            </div>
+            <p id="mb-report" class="info"></p>
+            <div class="row">
+              <button class="btn" id="mb-stl-guides" disabled>STL guias</button>
+              <button class="btn" id="mb-stl-plate" disabled>STL placa</button>
+              <button class="btn" id="mb-stl-model" disabled title="Mandíbula + reconstrução, para imprimir e moldar a placa">STL modelo</button>
+              <button class="btn" id="mb-clear" disabled>Limpar</button>
+            </div>
+            <p class="muted small">Sequência sugerida: ressecar → Fíbula ("usar contorno da mandíbula", planear, "aplicar ao modelo") → placa.</p>
+          </div>
+
           <div class="tool hidden" data-tool="fibula">
             <div class="grid2">
               <label>Diâmetro da fíbula (mm) <input type="number" id="fb-diam" value="14" step="0.5" min="8" max="22" /></label>
@@ -173,6 +234,10 @@
               <button class="btn" id="fb-stl-segs" disabled>STL segmentos</button>
               <button class="btn" id="fb-stl-guide" disabled>STL guia de corte</button>
               <button class="btn" id="fb-clear" disabled>Limpar</button>
+            </div>
+            <div class="row">
+              <button class="btn" id="fb-from-mand" title="Copia os pontos marcados na ferramenta Mandíbula">Usar contorno da mandíbula</button>
+              <button class="btn" id="fb-apply" disabled title="Insere os segmentos no modelo 3D (como reconstrução), para a placa e o modelo de impressão">Aplicar ao modelo</button>
             </div>
           </div>
 

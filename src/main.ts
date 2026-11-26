@@ -13,6 +13,12 @@ import { SliceView, type Axis } from './viewer/sliceView';
 import { PHANTOM_STRUCTURES } from './core/phantom';
 import { FlapTool } from './ui/flapTool';
 import { FibulaTool } from './ui/fibulaTool';
+import { AiTool } from './ui/aiTool';
+import { MandibleTool } from './ui/mandibleTool';
+import { voxelizeSegments } from './core/mandible';
+import { labelAt as aiLabelAt, type ModelGrid } from './ai/preprocess';
+import type { ModelManifest } from './ai/manifest';
+import { packPlan, rleDecode, rleEncode, unpackPlan, volumeChecksum } from './core/planFile';
 import {
   assessDiff, defaultColor, MAX_STRUCTURES, prettyName, regionGrow, seedStats, STRUCT_CODE_OFFSET,
   type StructureAlert, type StructureDef,
@@ -72,7 +78,7 @@ function call<T extends WorkerResponse['type']>(
 }
 
 // ---------------------------------------------------------------- estado
-type Mode = 'navigate' | 'incision' | 'region' | 'measure' | 'grow' | 'flap' | 'fibula';
+type Mode = 'navigate' | 'incision' | 'region' | 'measure' | 'grow' | 'flap' | 'fibula' | 'mandible';
 interface HistoryEntry {
   diff: Diff;
   text: string;
@@ -134,6 +140,112 @@ const flapTool = new FlapTool({
   busy: (on, msg) => setBusy(on ? 1 : -1, msg),
   skinColor: () => state.defs.find((d) => d.id === LABEL_SKIN)!.color,
 });
+const aiTool = new AiTool({
+  volume: () => state.volume,
+  bodyBox: () => bodyBox(),
+  prepareInput: async (lo, hi, m) => {
+    const vol = state.volume!;
+    const r = await call<'aiInput'>(
+      { type: 'aiInput', lo, hi, spacingZYX: m.spacing, normalization: m.normalization, fallback: state.files.length ? undefined : { ...vol, data: vol.data.slice() } },
+      [],
+      'A preparar a imagem para a IA…',
+    );
+    return { input: r.input, grid: r.grid, fromOriginal: r.fromOriginal };
+  },
+  applyLabels: (grid, labels, m) => applyAiLabels(grid, labels, m),
+  toast: (m, ok) => toast(m, ok),
+  log: (html) => {
+    state.notes.push(html);
+    renderLog();
+  },
+});
+
+/** Caixa LPS dos voxels do corpo (tecidos ≠ 0). */
+function bodyBox(): { lo: Vec3; hi: Vec3 } | null {
+  const v = state.volume, L = state.labels;
+  if (!v || !L) return null;
+  const [nx, ny, nz] = v.dims;
+  let x0 = nx, y0 = ny, z0 = nz, x1 = -1, y1 = -1, z1 = -1, p = 0;
+  for (let k = 0; k < nz; k++)
+    for (let j = 0; j < ny; j++)
+      for (let i = 0; i < nx; i++, p++)
+        if (L[p]) {
+          if (i < x0) x0 = i; if (i > x1) x1 = i;
+          if (j < y0) y0 = j; if (j > y1) y1 = j;
+          if (k < z0) z0 = k; if (k > z1) z1 = k;
+        }
+  if (x1 < 0) return null;
+  const w = (a: number, i: number) => v.origin[a] + i * v.spacing[a];
+  return { lo: [w(0, x0), w(1, y0), w(2, z0)], hi: [w(0, x1), w(1, y1), w(2, z1)] };
+}
+
+/** Resultado da IA (grelha do modelo) → estruturas nomeadas na grelha de trabalho. */
+async function applyAiLabels(grid: ModelGrid, labels: Uint8Array, m: ModelManifest): Promise<number> {
+  const v = state.volume;
+  if (!v || !state.structs) return 0;
+  const [nx, ny, nz] = v.dims;
+  const classToStruct = new Map<number, number>();
+  const counts = new Map<number, number>();
+  let p = 0;
+  for (let k = 0; k < nz; k++) {
+    const z = v.origin[2] + k * v.spacing[2];
+    for (let j = 0; j < ny; j++) {
+      const y = v.origin[1] + j * v.spacing[1];
+      for (let i = 0; i < nx; i++, p++) {
+        const c = aiLabelAt(grid, labels, v.origin[0] + i * v.spacing[0], y, z);
+        if (!c || state.structs[p]) continue;
+        let sid = classToStruct.get(c);
+        if (sid === undefined) {
+          if (state.structDefs.length + classToStruct.size >= MAX_STRUCTURES) continue;
+          sid = nextStructId(new Set(classToStruct.values()));
+          classToStruct.set(c, sid);
+        }
+        state.structs[p] = sid;
+        counts.set(sid, (counts.get(sid) ?? 0) + 1);
+      }
+    }
+  }
+  const added: number[] = [];
+  for (const [c, sid] of classToStruct) {
+    if (!counts.get(sid)) continue;
+    const { name, critical } = prettyName(m.classes[c] ?? `classe_${c}`);
+    state.structDefs.push({ id: sid, name, color: defaultColor(name, sid), visible: true, opacity: 1, critical, marginMm: 5, source: `IA · ${m.name}` });
+    added.push(sid);
+  }
+  renderStructures();
+  renderSlices();
+  await remeshStructs(added);
+  await updateCritical();
+  remesh([LABEL_SKIN]);
+  return added.length;
+}
+
+/** Regista uma alteração feita por uma ferramenta (histórico + desfazer + remalhar). Devolve o índice. */
+function commitDiff(diff: Diff, text: string): number {
+  state.history = state.history.filter((h) => !h.undone);
+  if (state.structs && state.structDefs.length) {
+    const v = state.volume!;
+    const alerts = assessDiff(diff, state.structs, state.crit, state.structDefs, v.spacing[0] * v.spacing[1] * v.spacing[2]);
+    if (alerts.length) text += alertsHtml(alerts);
+  }
+  state.history.push({ diff, text, undone: false });
+  afterEdit(diff);
+  return state.history.length - 1;
+}
+
+const mandibleTool = new MandibleTool({
+  viewer,
+  ctx: () => editCtx(),
+  commit: (d, t) => commitDiff(d, t),
+  historyDiff: (i) => (state.history[i] && !state.history[i].undone ? state.history[i].diff : null),
+  toast: (m, ok) => toast(m, ok),
+  log: (html) => {
+    state.notes.push(html);
+    renderLog();
+  },
+  busy: (on, msg) => setBusy(on ? 1 : -1, msg),
+});
+
 const fibulaTool = new FibulaTool({
   viewer,
   toast: (m, ok) => toast(m, ok),
@@ -219,7 +331,9 @@ async function setVolume(vol: Volume, structs?: Uint8Array) {
   flapTool.center = null;
   flapTool.clear();
   fibulaTool.clear();
-  state.params = defaultSegParams(vol);
+  mandibleTool.clear();
+  state.params = pendingParams ?? defaultSegParams(vol);
+  pendingParams = null;
   state.cursor = [Math.floor(vol.dims[0] / 2), Math.floor(vol.dims[1] / 2), Math.floor(vol.dims[2] / 2)];
   viewer.clearMeshes();
   viewer.clearOverlay();
@@ -291,6 +405,7 @@ async function runSegmentation() {
       await updateCritical();
     }
     for (const id of ['btn-stl-all', 'btn-shot', 'btn-reset'] as const) ($(id) as HTMLButtonElement).disabled = false;
+    aiTool.onVolume();
   } catch (e) {
     toast(`Erro na segmentação: ${(e as Error).message}`);
   }
@@ -439,9 +554,9 @@ function renderStructures() {
   viewer.setPalette(state.structDefs.map(structMeshDef));
 }
 
-function nextStructId(): number {
+function nextStructId(reserved: Set<number> = new Set()): number {
   let id = 1;
-  while (state.structDefs.some((d) => d.id === id)) id++;
+  while (state.structDefs.some((d) => d.id === id) || reserved.has(id)) id++;
   return id;
 }
 
@@ -555,6 +670,148 @@ function nearestCritical(pts: Vec3[]): { name: string; dist: number } | null {
     if (!best || cd.dist[idx] < best.dist) best = { name: state.structDefs.find((d) => d.id === id)?.name ?? '?', dist: cd.dist[idx] };
   }
   return best;
+}
+
+// ---------------------------------------------------------------- guardar / abrir planos
+let pendingParams: SegParams | null = null;
+
+/** JSON não representa Infinity: guardamos como texto. */
+const jsonNum = (x: number) => (Number.isFinite(x) ? x : x > 0 ? 'Infinity' : '-Infinity');
+const numJson = (x: number | string) => (typeof x === 'number' ? x : x === 'Infinity' ? Infinity : x === '-Infinity' ? -Infinity : Number(x));
+const INPUTS_SAVED = [
+  'p-smooth', 'i-depth', 'i-top', 'i-bottom', 'r-depth', 'f-type', 'f-radius', 'f-ratio', 'f-angle',
+  'fb-diam', 'fb-seg', 'fb-min', 'fb-maxdev', 'fb-offset', 'g-tol', 'g-radius',
+];
+
+async function savePlan() {
+  const vol = state.volume;
+  if (!vol || !state.labels) {
+    toast('Nada para guardar: carregue uma TAC/RM.');
+    return;
+  }
+  setBusy(1, 'A guardar o plano…');
+  try {
+    const includeImage = ($('plan-img') as HTMLInputElement).checked;
+    const p = state.params!;
+    const meta = {
+      app: 'SurgiPlan',
+      version: 1,
+      saved: new Date().toISOString(),
+      volume: { dims: vol.dims, spacing: vol.spacing, origin: vol.origin, modality: vol.modality, description: vol.description, checksum: volumeChecksum(vol.data) },
+      includesImage: includeImage,
+      segParams: Object.fromEntries(Object.entries(p).map(([k, v]) => [k, jsonNum(v as number)])),
+      inputs: Object.fromEntries(INPUTS_SAVED.map((id) => [id, ($(id) as HTMLInputElement).value])),
+      defs: state.defs,
+      structDefs: state.structDefs,
+      notes: state.notes,
+      measurements: state.measurements,
+      clip: state.clip,
+      wl: state.wl,
+      history: state.history.map((h) => ({ text: h.text, undone: h.undone })),
+      flap: flapTool.center ? { center: flapTool.center, simulated: flapTool.simulated } : null,
+      fibula: fibulaTool.points.length ? { points: fibulaTool.points, planned: !!fibulaTool.plan } : null,
+      mandible: mandibleTool.serialize(),
+    };
+    const blocks: Record<string, Uint8Array | Int32Array | Int16Array | Float32Array> = { labels: rleEncode(state.labels) };
+    if (state.structs) blocks.structs = rleEncode(state.structs);
+    state.history.forEach((h, i) => {
+      blocks[`h${i}i`] = h.diff.indices;
+      blocks[`h${i}b`] = h.diff.before;
+      blocks[`h${i}a`] = h.diff.after;
+    });
+    if (includeImage) blocks.image = vol.modality === 'CT' ? Int16Array.from(vol.data, (v) => Math.max(-32768, Math.min(32767, Math.round(v)))) : vol.data;
+    const buf = await packPlan(meta, blocks);
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(new Blob([buf], { type: 'application/octet-stream' }));
+    const stamp = new Date().toISOString().slice(0, 16).replace(/[:T]/g, '-');
+    a.download = `plano-${stamp}.surgiplan`;
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 3000);
+    toast(`Plano guardado (${fmt(buf.byteLength / 1e6, 1)} MB${includeImage ? ', com imagem' : ''}).`, true);
+  } catch (e) {
+    toast(`Erro ao guardar: ${(e as Error).message}`);
+  } finally {
+    setBusy(-1);
+  }
+}
+
+async function openPlan(file: File) {
+  setBusy(1, 'A abrir o plano…');
+  try {
+    const { meta, blocks } = await unpackPlan<any>(new Uint8Array(await file.arrayBuffer()));
+    if (meta.app !== 'SurgiPlan') throw new Error('Ficheiro não reconhecido.');
+    const mv = meta.volume;
+    const params = Object.fromEntries(Object.entries(meta.segParams).map(([k, v]) => [k, numJson(v as number | string)])) as unknown as SegParams;
+    for (const [id, v] of Object.entries(meta.inputs ?? {})) if ($(id)) ($(id) as HTMLInputElement).value = String(v);
+    const n = mv.dims[0] * mv.dims[1] * mv.dims[2];
+    if (meta.includesImage && blocks.image) {
+      const data = blocks.image instanceof Float32Array ? blocks.image : Float32Array.from(blocks.image as Int16Array);
+      state.files = [];
+      pendingParams = params;
+      await setVolume({ dims: mv.dims, spacing: mv.spacing, origin: mv.origin, modality: mv.modality, description: `${mv.description} (do plano)`, data });
+    } else {
+      const v = state.volume;
+      const same = v && v.dims.every((d, i) => d === mv.dims[i]) && v.spacing.every((d, i) => Math.abs(d - mv.spacing[i]) < 1e-4) &&
+        v.origin.every((d, i) => Math.abs(d - mv.origin[i]) < 1e-3);
+      if (!same) throw new Error(`Este plano é de outra imagem (${mv.description}). Abra primeiro essa série DICOM com a mesma resolução de trabalho, ou guarde o plano com a imagem incluída.`);
+      if (volumeChecksum(v!.data) !== mv.checksum) toast('Atenção: a imagem aberta difere ligeiramente da usada no plano.');
+      const differs = Object.keys(params).some((k) => (params as any)[k] !== (state.params as any)[k]);
+      if (differs || !state.labels) {
+        state.params = params;
+        fillParamInputs();
+        await runSegmentation();
+      }
+    }
+    // restaura o estado
+    state.labels!.set(rleDecode(blocks.labels as Uint8Array, n));
+    if (blocks.structs) state.structs = rleDecode(blocks.structs as Uint8Array, n);
+    state.history = (meta.history ?? []).map((h: { text: string; undone: boolean }, i: number) => ({
+      text: h.text,
+      undone: h.undone,
+      diff: { indices: blocks[`h${i}i`] as Int32Array, before: blocks[`h${i}b`] as Uint8Array, after: blocks[`h${i}a`] as Uint8Array },
+    }));
+    state.notes = meta.notes ?? [];
+    state.measurements = meta.measurements ?? [];
+    state.defs = meta.defs ?? state.defs;
+    state.structDefs = meta.structDefs ?? [];
+    state.clip.forEach((c, i) => Object.assign(c, meta.clip?.[i] ?? {}));
+    if (meta.wl) state.wl = meta.wl;
+    viewer.setPalette(state.defs);
+    for (const d of state.defs) viewer.updateLabel(d);
+    renderLayers();
+    renderClips();
+    applyClipping();
+    renderStructures();
+    renderLog();
+    updateLayerVolumes();
+    renderSlices();
+    viewer.clearMeshes((id) => id >= STRUCT_MESH_OFFSET);
+    await remesh(state.defs.map((d) => d.id));
+    await remeshStructs(state.structDefs.map((d) => d.id));
+    await updateCritical();
+    fibulaTool.clear();
+    if (meta.fibula) {
+      fibulaTool.points = meta.fibula.points;
+      if (meta.fibula.planned) fibulaTool.compute();
+    }
+    flapTool.clear();
+    flapTool.center = null;
+    if (meta.flap) {
+      flapTool.setCenter(meta.flap.center);
+      if (meta.flap.simulated) flapTool.simulate();
+    }
+    if (meta.mandible) await mandibleTool.restore(meta.mandible);
+    // as ferramentas recalculadas acima registam notas: repõe as notas guardadas
+    state.notes = meta.notes ?? [];
+    renderLog();
+    drawOverlay();
+    updateToolUI();
+    toast(`Plano aberto (${new Date(meta.saved).toLocaleString('pt-PT')}).`, true);
+  } catch (e) {
+    toast(`Não foi possível abrir o plano: ${(e as Error).message}`);
+  } finally {
+    setBusy(-1);
+  }
 }
 
 // ---------------------------------------------------------------- camadas
@@ -748,6 +1005,7 @@ function pickOptions(): PickOptions {
 
 function cancelTool() {
   if (state.mode === 'fibula') fibulaTool.clear();
+  if (state.mode === 'mandible') mandibleTool.clear();
   if (state.mode === 'flap') {
     flapTool.clear();
     flapTool.center = null;
@@ -800,6 +1058,12 @@ function updateToolUI() {
   if (state.mode === 'region') info = n ? `${n} pontos · área ≈ ${fmt(contourArea(state.points) / 100, 2)} cm²` : 'Clique na superfície para contornar a região.';
   if (state.mode === 'measure') info = n === 1 ? 'Clique no segundo ponto.' : state.measurements.length ? `Última medição: ${fmt(length(sub(state.measurements.at(-1)!.b, state.measurements.at(-1)!.a)))} mm` : '';
   if (state.mode === 'navigate') info = 'Arraste para rodar, roda do rato para zoom, botão direito para deslocar. Clique na superfície para posicionar os cortes 2D.';
+  if (state.mode === 'mandible') {
+    const k = mandibleTool.points.length;
+    ($('btn-apply') as HTMLButtonElement).disabled = true;
+    ($('btn-cancel') as HTMLButtonElement).disabled = k === 0;
+    info = k ? `${k} pontos · ${k >= 2 ? 'planos de osteotomia definidos' : 'marque a osteotomia distal'}.` : 'Clique na mandíbula no local da osteotomia proximal.';
+  }
   if (state.mode === 'fibula') {
     const k = fibulaTool.points.length;
     ($('btn-apply') as HTMLButtonElement).disabled = k < 2;
@@ -835,6 +1099,11 @@ function drawOverlay() {
     const path = densePath(closed);
     viewer.addPolyline(path.map((p) => p.p), state.mode === 'region' ? 0x4fe3ff : 0xff4fd8, false, path.map((p) => p.n));
     viewer.addPoints(state.points.map((p) => p.p), state.mode === 'region' ? 0x4fe3ff : 0xff4fd8);
+  }
+  // mandíbula: pontos e planos de osteotomia
+  if (mandibleTool.points.length) {
+    viewer.addPoints(mandibleTool.points.map((q) => q.p), 0xff3b3b, 1.4);
+    for (const l of mandibleTool.overlay()) viewer.addPolyline(l.pts, l.color);
   }
   // contorno da reconstrução com fíbula
   if (fibulaTool.points.length) {
@@ -1036,6 +1305,14 @@ canvas3d.addEventListener('pointerup', (e) => {
     setCursor(ijk);
     return;
   }
+  if (state.mode === 'mandible') {
+    // atravessa os tecidos moles: só o osso (e a reconstrução) contam
+    const bh = raymarch(ctx, ray.from, ray.dir, { pickable: new Set([LABEL_BONE, LABEL_RECON]), clipTest });
+    if (bh) mandibleTool.addPoint(bh);
+    drawOverlay();
+    updateToolUI();
+    return;
+  }
   if (state.mode === 'fibula') {
     if (fibulaTool.plan) fibulaTool.clear();
     fibulaTool.points.push(hit);
@@ -1189,8 +1466,31 @@ renderLog();
 setMode('navigate');
 
 // API mínima para testes automáticos
-(window as any).surgiplan = { state, viewer, loadPhantom, applyTool, setMode, undo, raymarch, editCtx, slicePick, flapTool, fibulaTool };
+(window as any).surgiplan = { aiTool, state, viewer, loadPhantom, applyTool, setMode, undo, raymarch, editCtx, slicePick, flapTool, fibulaTool };
 
 // arranque automático com o fantoma (?demo)
 if (new URLSearchParams(location.search).has('demo')) loadPhantom().catch((e) => toast(e.message));
 $('btn-grow').onclick = () => setMode('grow');
+$('fb-from-mand').onclick = () => {
+  if (mandibleTool.points.length < 2) {
+    toast('Marque primeiro as osteotomias na ferramenta Mandíbula.');
+    return;
+  }
+  fibulaTool.clear();
+  fibulaTool.points = mandibleTool.points.slice();
+  drawOverlay();
+  updateToolUI();
+};
+$('fb-apply').onclick = () => {
+  const ctx = editCtx();
+  if (!ctx || !fibulaTool.plan) return;
+  const r = (Number(($('fb-diam') as HTMLInputElement).value) || 14) / 2;
+  const d = voxelizeSegments(ctx, fibulaTool.plan.joints, r);
+  commitDiff(d, `Fíbula aplicada ao modelo · ${fibulaTool.plan.lengths.length} segmentos <span class="m">(${fmt(diffVolumeMm3(ctx, d) / 1000, 2)} cm³)</span>`);
+};
+$('btn-save-plan').onclick = () => savePlan();
+($('in-plan') as HTMLInputElement).onchange = (e) => {
+  const f = (e.target as HTMLInputElement).files?.[0];
+  if (f) openPlan(f);
+  (e.target as HTMLInputElement).value = '';
+};

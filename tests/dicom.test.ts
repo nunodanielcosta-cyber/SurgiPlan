@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { buildVolumeFromSlices, parseDicomSlice, summarizeSeries } from '../src/core/dicom';
+import { buildVolumeFromSlices, makeSeriesSampler, parseDicomSlice, summarizeSeries } from '../src/core/dicom';
 import { makePhantom } from '../src/core/phantom';
 import type { Vec3, Volume } from '../src/core/volume';
 
@@ -120,6 +120,27 @@ describe('DICOM', () => {
     const vol = buildVolumeFromSlices((await Promise.all(shuffle(files).map((f) => parseDicomSlice(f)))).map((x) => x!), 50e6);
     expect(vol.modality).toBe('MR');
     for (const p of probes) expect(Math.abs(at(vol, p) - at(ph, p))).toBeLessThan(2);
+  });
+
+  it('amostrador B-spline cúbico reproduz os píxeis originais e o modo "vizinho entre cortes"', async () => {
+    const slices = [];
+    for (let k = 40; k < 46; k++) {
+      const px = new Int16Array(nx * ny);
+      for (let j = 0; j < ny; j++) for (let i = 0; i < nx; i++) px[i + nx * j] = Math.round(ph.data[i + nx * (j + ny * k)] + 1024);
+      slices.push((await parseDicomSlice(writeDicom({ rows: ny, cols: nx, ps: [s, s], iop: [1, 0, 0, 0, 1, 0], ipp: [ph.origin[0], ph.origin[1], ph.origin[2] + k * s], pixels: px, series: '1', instance: k })))!);
+    }
+    const cub = makeSeriesSampler(slices, { cubicInPlane: true, nearestBetweenSlices: true });
+    let maxErr = 0;
+    for (let n = 0; n < 500; n++) {
+      const i = 3 + ((n * 37) % (nx - 6)), j = 3 + ((n * 53) % (ny - 6)), k = 40 + (n % 6);
+      const v = cub.sample(ph.origin[0] + i * s, ph.origin[1] + j * s, ph.origin[2] + k * s);
+      maxErr = Math.max(maxErr, Math.abs(v - Math.round(ph.data[i + nx * (j + ny * k)])));
+    }
+    expect(maxErr).toBeLessThan(0.05);
+    // entre cortes: valor do corte mais próximo (k = 41 a 0,4 do espaçamento acima)
+    const i = 60, j = 70;
+    const v = cub.sample(ph.origin[0] + i * s, ph.origin[1] + j * s, ph.origin[2] + 41.4 * s);
+    expect(Math.abs(v - Math.round(ph.data[i + nx * (j + ny * 41)]))).toBeLessThan(0.05);
   });
 
   it('ficheiros que não são DICOM são ignorados', async () => {

@@ -122,12 +122,32 @@ export function summarizeSeries(slices: DicomSlice[]): SeriesSummary[] {
 const dot = (a: Vec3, b: Vec3) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
 const cross = (a: Vec3, b: Vec3): Vec3 => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
 
+export interface SeriesSampler {
+  /** intensidade no ponto LPS (mm), interpolação bilinear no corte e linear entre cortes */
+  sample: (x: number, y: number, z: number) => number;
+  lo: Vec3;
+  hi: Vec3;
+  fill: number;
+  native: number;
+  modality: Modality;
+  description: string;
+  sliceCount: number;
+  /** distância média entre cortes (mm) */
+  sliceSpacing: number;
+}
+
+export interface SamplerOptions {
+  /** entre cortes: vizinho mais próximo (como o nnU-Net em séries anisotrópicas) em vez de linear */
+  nearestBetweenSlices?: boolean;
+  /** no plano do corte: B-spline cúbica (ordem 3, como o nnU-Net) em vez de bilinear */
+  cubicInPlane?: boolean;
+}
+
 /**
- * Constrói um volume isotrópico alinhado com LPS a partir de uma série.
- * Cada corte é amostrado com a sua própria origem (suporta gantry tilt).
- * maxVoxels limita a resolução de trabalho.
+ * Amostrador contínuo de uma série (cada corte com a sua própria origem: suporta gantry tilt).
+ * Usado para construir o volume de trabalho e, sem perda de resolução, a entrada dos modelos de IA.
  */
-export function buildVolumeFromSlices(input: DicomSlice[], maxVoxels = 16e6, progress: (m: string) => void = () => {}): Volume {
+export function makeSeriesSampler(input: DicomSlice[], opts: SamplerOptions = {}): SeriesSampler {
   if (input.length < 2) throw new Error('São necessários pelo menos 2 cortes na série.');
   const ref = input[0];
   const normal = cross(ref.rowDir, ref.colDir);
@@ -142,7 +162,6 @@ export function buildVolumeFromSlices(input: DicomSlice[], maxVoxels = 16e6, pro
 
   const { rows, cols } = ref;
   const [psRow, psCol] = ref.pixelSpacing;
-  // cantos no mundo
   const corners: Vec3[] = [];
   for (const e of [slices[0], slices[slices.length - 1]])
     for (const r of [0, rows - 1])
@@ -160,22 +179,61 @@ export function buildVolumeFromSlices(input: DicomSlice[], maxVoxels = 16e6, pro
       lo[a] = Math.min(lo[a], p[a]);
       hi[a] = Math.max(hi[a], p[a]);
     }
-  const ext = [hi[0] - lo[0], hi[1] - lo[1], hi[2] - lo[2]];
-  const native = Math.min(psRow, psCol);
-  const physVol = Math.max(1, ext[0]) * Math.max(1, ext[1]) * Math.max(1, ext[2]);
-  const s = Math.max(native, Math.cbrt(physVol / maxVoxels));
-  const dims: [number, number, number] = [
-    Math.max(2, Math.floor(ext[0] / s) + 1),
-    Math.max(2, Math.floor(ext[1] / s) + 1),
-    Math.max(2, Math.floor(ext[2] / s) + 1),
-  ];
   const modality: Modality = ref.modality === 'CT' ? 'CT' : ref.modality === 'MR' ? 'MR' : 'OT';
   const fill = modality === 'CT' ? -1024 : 0;
-  const data = new Float32Array(dims[0] * dims[1] * dims[2]);
   const pos = slices.map((e) => e.d);
   const nS = slices.length;
 
-  const sample = (sl: DicomSlice, px: number, py: number, pz: number): number => {
+  // coeficientes B-spline (pré-filtro recursivo, como scipy.ndimage com order=3) por corte, sob pedido
+  const coefCache = new Map<DicomSlice, Float32Array>();
+  const coefs = (sl: DicomSlice): Float32Array => {
+    let c = coefCache.get(sl);
+    if (c) return c;
+    c = Float32Array.from(sl.pixels);
+    const z1 = Math.sqrt(3) - 2;
+    const line = (get: (i: number) => number, set: (i: number, v: number) => void, n: number) => {
+      const g = 6;
+      // condição inicial (espelho), causal e anticausal
+      let sum = get(0), zn = z1;
+      for (let i = 1; i < Math.min(n, 30); i++, zn *= z1) sum += zn * get(i);
+      set(0, sum * g);
+      for (let i = 1; i < n; i++) set(i, get(i) * g + z1 * get(i - 1));
+      set(n - 1, (z1 / (z1 * z1 - 1)) * (get(n - 1) + z1 * get(n - 2)));
+      for (let i = n - 2; i >= 0; i--) set(i, z1 * (get(i + 1) - get(i)));
+    };
+    for (let r = 0; r < rows; r++) line((i) => c![r * cols + i], (i, v) => (c![r * cols + i] = v), cols);
+    for (let col = 0; col < cols; col++) line((i) => c![i * cols + col], (i, v) => (c![i * cols + col] = v), rows);
+    coefCache.set(sl, c);
+    return c;
+  };
+  const bsp = (t: number): number[] => {
+    const t2 = t * t, t3 = t2 * t;
+    return [(1 - t) ** 3 / 6, (3 * t3 - 6 * t2 + 4) / 6, (-3 * t3 + 3 * t2 + 3 * t + 1) / 6, t3 / 6];
+  };
+
+  const sampleSlice = (sl: DicomSlice, px: number, py: number, pz: number): number => {
+    if (opts.cubicInPlane) {
+      const dx = px - sl.ipp[0], dy = py - sl.ipp[1], dz = pz - sl.ipp[2];
+      const c = (dx * sl.rowDir[0] + dy * sl.rowDir[1] + dz * sl.rowDir[2]) / psCol;
+      const r = (dx * sl.colDir[0] + dy * sl.colDir[1] + dz * sl.colDir[2]) / psRow;
+      if (c < -0.5 || r < -0.5 || c > cols - 0.5 || r > rows - 0.5) return fill;
+      const cf = coefs(sl);
+      const c0 = Math.floor(c), r0 = Math.floor(r);
+      const wc = bsp(c - c0), wr = bsp(r - r0);
+      let v = 0;
+      for (let a = 0; a < 4; a++) {
+        let rr = r0 - 1 + a;
+        rr = rr < 0 ? -rr : rr >= rows ? 2 * rows - 2 - rr : rr;
+        let acc = 0;
+        for (let b = 0; b < 4; b++) {
+          let cc = c0 - 1 + b;
+          cc = cc < 0 ? -cc : cc >= cols ? 2 * cols - 2 - cc : cc;
+          acc += wc[b] * cf[rr * cols + cc];
+        }
+        v += wr[a] * acc;
+      }
+      return v;
+    }
     const dx = px - sl.ipp[0], dy = py - sl.ipp[1], dz = pz - sl.ipp[2];
     const c = (dx * sl.rowDir[0] + dy * sl.rowDir[1] + dz * sl.rowDir[2]) / psCol;
     const r = (dx * sl.colDir[0] + dy * sl.colDir[1] + dz * sl.colDir[2]) / psRow;
@@ -190,40 +248,55 @@ export function buildVolumeFromSlices(input: DicomSlice[], maxVoxels = 16e6, pro
     return a * (1 - fr) + b * fr;
   };
 
+  const sample = (x: number, y: number, z: number): number => {
+    const d = x * normal[0] + y * normal[1] + z * normal[2];
+    if (d < pos[0] - 1e-6 || d > pos[nS - 1] + 1e-6) return fill;
+    let a = 0, b = nS - 1;
+    while (b - a > 1) {
+      const m = (a + b) >> 1;
+      if (pos[m] <= d) a = m;
+      else b = m;
+    }
+    const span = pos[b] - pos[a];
+    const f = span > 0 ? Math.max(0, Math.min(1, (d - pos[a]) / span)) : 0;
+    if (opts.nearestBetweenSlices) return sampleSlice(slices[f < 0.5 ? a : b].s, x, y, z);
+    const va = sampleSlice(slices[a].s, x, y, z);
+    return f < 1e-6 ? va : va * (1 - f) + sampleSlice(slices[b].s, x, y, z) * f;
+  };
+
+  return {
+    sample, lo, hi, fill, modality,
+    native: Math.min(psRow, psCol),
+    description: `${ref.modality} – ${ref.seriesDescription || 'série'} (${slices.length} cortes)`,
+    sliceCount: slices.length,
+    sliceSpacing: (pos[nS - 1] - pos[0]) / (nS - 1),
+  };
+}
+
+/**
+ * Constrói um volume isotrópico alinhado com LPS a partir de uma série.
+ * maxVoxels limita a resolução de trabalho.
+ */
+export function buildVolumeFromSlices(input: DicomSlice[], maxVoxels = 16e6, progress: (m: string) => void = () => {}): Volume {
+  const sm = makeSeriesSampler(input);
+  const { lo, hi } = sm;
+  const ext = [hi[0] - lo[0], hi[1] - lo[1], hi[2] - lo[2]];
+  const physVol = Math.max(1, ext[0]) * Math.max(1, ext[1]) * Math.max(1, ext[2]);
+  const s = Math.max(sm.native, Math.cbrt(physVol / maxVoxels));
+  const dims: [number, number, number] = [
+    Math.max(2, Math.floor(ext[0] / s) + 1),
+    Math.max(2, Math.floor(ext[1] / s) + 1),
+    Math.max(2, Math.floor(ext[2] / s) + 1),
+  ];
+  const data = new Float32Array(dims[0] * dims[1] * dims[2]);
   let p = 0;
   for (let k = 0; k < dims[2]; k++) {
     if (k % 20 === 0) progress(`A reconstruir volume… ${Math.round((100 * k) / dims[2])}%`);
     const z = lo[2] + k * s;
     for (let j = 0; j < dims[1]; j++) {
       const y = lo[1] + j * s;
-      for (let i = 0; i < dims[0]; i++, p++) {
-        const x = lo[0] + i * s;
-        const d = x * normal[0] + y * normal[1] + z * normal[2];
-        if (d < pos[0] - 1e-6 || d > pos[nS - 1] + 1e-6) {
-          data[p] = fill;
-          continue;
-        }
-        // pesquisa binária do corte
-        let a = 0, b = nS - 1;
-        while (b - a > 1) {
-          const m = (a + b) >> 1;
-          if (pos[m] <= d) a = m;
-          else b = m;
-        }
-        const span = pos[b] - pos[a];
-        const f = span > 0 ? Math.max(0, Math.min(1, (d - pos[a]) / span)) : 0;
-        const va = sample(slices[a].s, x, y, z);
-        data[p] = f < 1e-6 ? va : va * (1 - f) + sample(slices[b].s, x, y, z) * f;
-      }
+      for (let i = 0; i < dims[0]; i++, p++) data[p] = sm.sample(lo[0] + i * s, y, z);
     }
   }
-
-  return {
-    dims,
-    spacing: [s, s, s],
-    origin: lo,
-    data,
-    modality,
-    description: `${ref.modality} – ${ref.seriesDescription || 'série'} (${slices.length} cortes)`,
-  };
+  return { dims, spacing: [s, s, s], origin: lo, data, modality: sm.modality, description: sm.description };
 }

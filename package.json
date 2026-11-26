@@ -19,6 +19,7 @@
     "jpeg-js": "^0.4.4",
     "jpeg-lossless-decoder-js": "^2.1.2",
     "nifti-reader-js": "^0.8.1",
+    "onnxruntime-web": "^1.20.1",
     "three": "^0.170.0"
   },
   "devDependencies": {

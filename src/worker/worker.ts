@@ -1,5 +1,7 @@
 /// <reference lib="webworker" />
-import { buildVolumeFromSlices, parseDicomSlice, summarizeSeries, type DicomSlice } from '../core/dicom';
+import { buildVolumeFromSlices, makeSeriesSampler, parseDicomSlice, summarizeSeries, type DicomSlice, type SeriesSampler } from '../core/dicom';
+import { makeModelGrid, sampleToGrid, volumeSampler } from '../ai/preprocess';
+import { normalize } from '../ai/sliding';
 import { meshBody, meshLabel } from '../core/meshing';
 import { LABEL_SKIN } from '../core/labels';
 import { makePhantomWithStructures } from '../core/phantom';
@@ -19,6 +21,10 @@ function post(msg: WorkerResponse, transfer: Transferable[] = []) {
 // WebAssembly dos codecs JPEG 2000 / JPEG-LS: o Vite copia os .wasm como recursos estáticos
 configureWasm({ openjpeg: { url: openjpegWasmUrl }, charls: { url: charlsWasmUrl } });
 
+/** amostrador dos cortes originais da última série carregada (para a IA, sem perda de resolução) */
+let seriesSampler: SeriesSampler | null = null;
+let seriesSlices: DicomSlice[] | null = null;
+
 ctx.onmessage = async (ev: MessageEvent<WorkerRequest>) => {
   const req = ev.data;
   const progress = (message: string) => post({ id: req.id, type: 'progress', message });
@@ -26,6 +32,8 @@ ctx.onmessage = async (ev: MessageEvent<WorkerRequest>) => {
     switch (req.type) {
       case 'phantom': {
         progress('A gerar fantoma de demonstração…');
+        seriesSampler = null;
+        seriesSlices = null;
         const { volume, structs } = makePhantomWithStructures(req.spacing);
         post({ id: req.id, type: 'volume', volume, series: [], selected: '', warnings: [], structs }, [volume.data.buffer, structs.buffer]);
         break;
@@ -47,6 +55,8 @@ ctx.onmessage = async (ev: MessageEvent<WorkerRequest>) => {
         if (compressedError) warnings.push(`Alguns ficheiros foram ignorados: ${compressedError}`);
         const series = summarizeSeries(slices);
         const selected = req.seriesUID && series.some((s) => s.uid === req.seriesUID) ? req.seriesUID : series[0].uid;
+        seriesSlices = slices.filter((s) => s.seriesUID === selected);
+        seriesSampler = null;
         const volume = buildVolumeFromSlices(
           slices.filter((s) => s.seriesUID === selected),
           req.maxVoxels,
@@ -113,6 +123,22 @@ ctx.onmessage = async (ev: MessageEvent<WorkerRequest>) => {
           }
         }
         post({ id: req.id, type: 'nifti', structs, added, skipped }, [structs.buffer]);
+        break;
+      }
+      case 'aiInput': {
+        const grid = makeModelGrid(req.lo, req.hi, req.spacingZYX);
+        let sample: (x: number, y: number, z: number) => number;
+        if (seriesSlices && !seriesSampler) {
+          // como o nnU-Net: B-spline cúbica no plano; vizinho mais próximo entre cortes se anisotrópico (> 3×)
+          const probe = makeSeriesSampler(seriesSlices);
+          seriesSampler = makeSeriesSampler(seriesSlices, { cubicInPlane: true, nearestBetweenSlices: probe.sliceSpacing / probe.native > 3 });
+        }
+        if (seriesSampler) sample = seriesSampler.sample;
+        else if (req.fallback) sample = volumeSampler(req.fallback, req.fallback.modality === 'CT' ? -1024 : 0);
+        else throw new Error('Sem imagem disponível.');
+        const input = sampleToGrid(grid, sample, (f) => progress(`A preparar a imagem para a IA… ${Math.round(f * 100)}%`));
+        normalize(input, req.normalization);
+        post({ id: req.id, type: 'aiInput', input, grid, fromOriginal: !!seriesSampler }, [input.buffer]);
         break;
       }
       case 'critdist': {

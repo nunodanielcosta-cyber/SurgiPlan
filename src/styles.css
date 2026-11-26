@@ -134,3 +134,9 @@ figcaption { color: var(--muted); font-size: 12px; margin-bottom: 4px; display: 
 .fbsvg .wedge { fill: #ff6b6b; opacity: 0.85; }
 .fbsvg .cut { stroke: #ff6b6b; stroke-width: 1.5; }
 .fbsvg .lbl { fill: var(--text); font-size: 10px; text-anchor: middle; }
+
+.ai { border: 1px solid var(--line); border-radius: 6px; padding: 6px 8px; margin: 6px 0; background: var(--panel-2); }
+.ai summary { cursor: pointer; font-weight: 600; }
+.ai label.col { display: flex; flex-direction: column; gap: 2px; color: var(--muted); font-size: 12px; margin-top: 6px; }
+.ai code { font-size: 11px; }
+#ai-progress progress { width: 100%; }
