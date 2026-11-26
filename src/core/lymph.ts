@@ -175,6 +175,7 @@ export function detectNodes(
         queue[tail++] = q;
       }
     }
+    const coreN = tail; // núcleo (sem o bordo de volume parcial): usado para a densidade e a necrose
     // recupera a extensão real (a abertura encolhe o objeto e o bordo tem volume parcial):
     // dilatação condicionada a meia distância entre gordura e partes moles (≈ −20 HU)
     for (let it = 0; it < 3; it++) {
@@ -194,7 +195,7 @@ export function detectNodes(
     const dEq = Math.cbrt((6 * vol3) / Math.PI);
     if (dEq < minD || dEq > maxD) continue;
     // estatística: centróide, PCA, HU, gordura à volta
-    let cx = 0, cy = 0, cz = 0, hu = 0, low = 0;
+    let cx = 0, cy = 0, cz = 0;
     const P: Vec3[] = [];
     for (let q = 0; q < n; q++) {
       const id = queue[q];
@@ -202,10 +203,19 @@ export function detectNodes(
       const pt: Vec3 = [vol.origin[0] + i * sp[0], vol.origin[1] + j * sp[1], vol.origin[2] + k * sp[2]];
       P.push(pt);
       cx += pt[0]; cy += pt[1]; cz += pt[2];
-      hu += vol.data[id];
-      if (vol.data[id] < 25) low++;
     }
-    cx /= n; cy /= n; cz /= n; hu /= n;
+    cx /= n; cy /= n; cz /= n;
+    // densidade e necrose no núcleo, com média 3×3×3 (o ruído da TAC isolado não é necrose)
+    let hu = 0, low = 0;
+    for (let q = 0; q < coreN; q++) {
+      const id = queue[q];
+      let s3 = 0;
+      for (let dk = -1; dk <= 1; dk++) for (let dj = -1; dj <= 1; dj++) for (let di = -1; di <= 1; di++) s3 += vol.data[id + di + nx * dj + sl * dk];
+      const v3 = s3 / 27;
+      hu += v3;
+      if (v3 < 20) low++;
+    }
+    hu /= Math.max(1, coreN);
     const C = [0, 0, 0, 0, 0, 0];
     for (const pt of P) {
       const a = pt[0] - cx, b = pt[1] - cy, c = pt[2] - cz;
@@ -251,7 +261,8 @@ export function detectNodes(
     }
     const center: Vec3 = [cx, cy, cz];
     const { level, side } = classifyLevel(vol, L, center, o.midX);
-    const necrosis = low / n > 0.15 && shortAx >= 8;
+    // necrose: área hipodensa central (≥ 10 % do núcleo abaixo de 20 HU, com o resto a captar)
+    const necrosis = coreN > 0 && low / coreN > 0.1 && hu > 30 && shortAx >= 8;
     const reasons: string[] = [];
     const thr = level.startsWith('II') ? 11 : 10;
     if (shortAx >= thr) reasons.push(`eixo curto ≥ ${thr} mm`);

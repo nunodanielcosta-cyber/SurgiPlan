@@ -43,7 +43,7 @@ export const MODEL_PRESETS: { name: string; ids: string[] }[] = [
   { name: 'Essencial: mandíbula, ossos e vasos', ids: ['craniofacial_structures', 'headneck_bones_vessels'] },
   {
     name: 'Marcos para níveis ganglionares',
-    ids: ['headneck_bones_vessels', 'head_glands_cavities', 'headneck_muscles_1', 'headneck_muscles_2', 'total_vessels', 'total_bones_cord'],
+    ids: ['headneck_bones_vessels', 'head_glands_cavities', 'head_muscles', 'headneck_muscles_1', 'headneck_muscles_2', 'total_organs', 'total_vessels', 'total_bones_cord'],
   },
   { name: 'Mandíbula e dentes', ids: ['craniofacial_structures', 'teeth'] },
   {
