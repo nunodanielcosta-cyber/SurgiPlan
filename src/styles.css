@@ -122,3 +122,15 @@ figcaption { color: var(--muted); font-size: 12px; margin-bottom: 4px; display: 
 #flap-legend { position: absolute; right: 14px; bottom: 12px; width: 240px; background: rgba(15,19,24,0.85); border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; }
 #flap-legend .bar { height: 10px; border-radius: 4px; background: linear-gradient(90deg, #4073f2 0%, #e2b199 25%, #ffd933 55%, #e61a1a 100%); }
 #flap-legend .ticks { display: flex; justify-content: space-between; font-size: 10.5px; color: var(--muted); margin-top: 3px; }
+
+.tbl { width: 100%; border-collapse: collapse; font-size: 12px; margin: 6px 0; }
+.tbl th, .tbl td { text-align: left; padding: 3px 4px; border-bottom: 1px solid var(--line); }
+.tbl th { color: var(--muted); font-weight: 500; }
+.dot { display: inline-block; width: 9px; height: 9px; border-radius: 50%; margin-right: 5px; vertical-align: middle; }
+.warnc { color: var(--warn); }
+.fbsvg { width: 100%; height: auto; margin-top: 4px; }
+.fbsvg .bone { fill: #3b3427; stroke: #c9b37c; stroke-width: 1; }
+.fbsvg .waste { fill: url(#none); fill: rgba(255,255,255,0.08); }
+.fbsvg .wedge { fill: #ff6b6b; opacity: 0.85; }
+.fbsvg .cut { stroke: #ff6b6b; stroke-width: 1.5; }
+.fbsvg .lbl { fill: var(--text); font-size: 10px; text-anchor: middle; }

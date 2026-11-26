@@ -12,6 +12,7 @@ import { Viewer3D } from './viewer/viewer3d';
 import { SliceView, type Axis } from './viewer/sliceView';
 import { PHANTOM_STRUCTURES } from './core/phantom';
 import { FlapTool } from './ui/flapTool';
+import { FibulaTool } from './ui/fibulaTool';
 import {
   assessDiff, defaultColor, MAX_STRUCTURES, prettyName, regionGrow, seedStats, STRUCT_CODE_OFFSET,
   type StructureAlert, type StructureDef,
@@ -71,7 +72,7 @@ function call<T extends WorkerResponse['type']>(
 }
 
 // ---------------------------------------------------------------- estado
-type Mode = 'navigate' | 'incision' | 'region' | 'measure' | 'grow' | 'flap';
+type Mode = 'navigate' | 'incision' | 'region' | 'measure' | 'grow' | 'flap' | 'fibula';
 interface HistoryEntry {
   diff: Diff;
   text: string;
@@ -132,6 +133,14 @@ const flapTool = new FlapTool({
   },
   busy: (on, msg) => setBusy(on ? 1 : -1, msg),
   skinColor: () => state.defs.find((d) => d.id === LABEL_SKIN)!.color,
+});
+const fibulaTool = new FibulaTool({
+  viewer,
+  toast: (m, ok) => toast(m, ok),
+  log: (html) => {
+    state.notes.push(html);
+    renderLog();
+  },
 });
 const sliceViews: Record<Axis, SliceView> = {
   axial: new SliceView($('c-axial') as HTMLCanvasElement, 'axial', (ijk) => slicePick(ijk)),
@@ -209,6 +218,7 @@ async function setVolume(vol: Volume, structs?: Uint8Array) {
   state.points = [];
   flapTool.center = null;
   flapTool.clear();
+  fibulaTool.clear();
   state.params = defaultSegParams(vol);
   state.cursor = [Math.floor(vol.dims[0] / 2), Math.floor(vol.dims[1] / 2), Math.floor(vol.dims[2] / 2)];
   viewer.clearMeshes();
@@ -737,6 +747,7 @@ function pickOptions(): PickOptions {
 }
 
 function cancelTool() {
+  if (state.mode === 'fibula') fibulaTool.clear();
   if (state.mode === 'flap') {
     flapTool.clear();
     flapTool.center = null;
@@ -789,6 +800,12 @@ function updateToolUI() {
   if (state.mode === 'region') info = n ? `${n} pontos · área ≈ ${fmt(contourArea(state.points) / 100, 2)} cm²` : 'Clique na superfície para contornar a região.';
   if (state.mode === 'measure') info = n === 1 ? 'Clique no segundo ponto.' : state.measurements.length ? `Última medição: ${fmt(length(sub(state.measurements.at(-1)!.b, state.measurements.at(-1)!.a)))} mm` : '';
   if (state.mode === 'navigate') info = 'Arraste para rodar, roda do rato para zoom, botão direito para deslocar. Clique na superfície para posicionar os cortes 2D.';
+  if (state.mode === 'fibula') {
+    const k = fibulaTool.points.length;
+    ($('btn-apply') as HTMLButtonElement).disabled = k < 2;
+    ($('btn-cancel') as HTMLButtonElement).disabled = k === 0;
+    info = k ? `${k} pontos no contorno a reconstruir.` + (k >= 2 ? ' Aplicar para planear.' : '') : 'Clique no coto proximal da mandíbula para iniciar o contorno.';
+  }
   if (state.mode === 'flap') {
     ($('btn-apply') as HTMLButtonElement).disabled = !flapTool.center;
     ($('btn-cancel') as HTMLButtonElement).disabled = !flapTool.center;
@@ -818,6 +835,12 @@ function drawOverlay() {
     const path = densePath(closed);
     viewer.addPolyline(path.map((p) => p.p), state.mode === 'region' ? 0x4fe3ff : 0xff4fd8, false, path.map((p) => p.n));
     viewer.addPoints(state.points.map((p) => p.p), state.mode === 'region' ? 0x4fe3ff : 0xff4fd8);
+  }
+  // contorno da reconstrução com fíbula
+  if (fibulaTool.points.length) {
+    viewer.addPoints(fibulaTool.points.map((q) => q.p), 0xffb84f);
+    if (fibulaTool.plan) viewer.addPolyline(fibulaTool.plan.curve, 0xffffff);
+    else if (fibulaTool.points.length >= 2) viewer.addPolyline(fibulaTool.points.map((q) => q.p), 0xffb84f);
   }
   // desenho do retalho local
   if (state.mode === 'flap' || flapTool.center) for (const l of flapTool.designLines()) viewer.addPolyline(l.pts, l.color);
@@ -859,6 +882,12 @@ function applyTool() {
   }
   if (state.mode === 'flap') {
     flapTool.simulate();
+    drawOverlay();
+    updateToolUI();
+    return;
+  }
+  if (state.mode === 'fibula') {
+    fibulaTool.compute();
     drawOverlay();
     updateToolUI();
     return;
@@ -1007,6 +1036,13 @@ canvas3d.addEventListener('pointerup', (e) => {
     setCursor(ijk);
     return;
   }
+  if (state.mode === 'fibula') {
+    if (fibulaTool.plan) fibulaTool.clear();
+    fibulaTool.points.push(hit);
+    drawOverlay();
+    updateToolUI();
+    return;
+  }
   if (state.mode === 'flap') {
     flapTool.setCenter(hit);
     state.cursor = ijk;
@@ -1035,6 +1071,7 @@ window.addEventListener('keydown', (e) => {
   if (tag === 'INPUT' || tag === 'SELECT') return;
   if (e.key === 'Enter') applyTool();
   else if (e.key === 'Escape') cancelTool(); else if (e.key === 'Backspace') {
+    if (state.mode === 'fibula' && !fibulaTool.plan) fibulaTool.points.pop();
     state.points.pop();
     drawOverlay();
     updateToolUI();
@@ -1082,6 +1119,10 @@ $('btn-cancel').onclick = () => cancelTool();
 for (const id of ['g-tol', 'g-radius']) ($(id) as HTMLInputElement).onchange = () => previewGrow();
 for (const id of ['f-type', 'f-radius', 'f-angle', 'f-ratio']) $(id).addEventListener('input', () => {
   if (flapTool.simulated) flapTool.clear();
+  drawOverlay();
+  updateToolUI();
+});
+$('fb-clear').addEventListener('click', () => {
   drawOverlay();
   updateToolUI();
 });
@@ -1148,7 +1189,7 @@ renderLog();
 setMode('navigate');
 
 // API mínima para testes automáticos
-(window as any).surgiplan = { state, viewer, loadPhantom, applyTool, setMode, undo, raymarch, editCtx, slicePick, flapTool };
+(window as any).surgiplan = { state, viewer, loadPhantom, applyTool, setMode, undo, raymarch, editCtx, slicePick, flapTool, fibulaTool };
 
 // arranque automático com o fantoma (?demo)
 if (new URLSearchParams(location.search).has('demo')) loadPhantom().catch((e) => toast(e.message));

@@ -89,6 +89,7 @@
             <button data-mode="incision" class="mode" title="Clique na pele para traçar a incisão">Incisão</button>
             <button data-mode="region" class="mode" title="Contorne uma região para dissecar, ressecar ou reconstruir">Região</button>
             <button data-mode="flap" class="mode" title="Retalhos locais: avanço, rotação, romboide">Retalho</button>
+            <button data-mode="fibula" class="mode" title="Reconstrução mandibular com retalho livre de fíbula">Fíbula</button>
             <button data-mode="measure" class="mode" title="Dois cliques para medir">Medir</button>
           </div>
 
@@ -154,6 +155,25 @@
               <button class="btn" id="f-clear" disabled>Remover simulação</button>
             </div>
             <p id="f-metrics" class="info"></p>
+          </div>
+
+          <div class="tool hidden" data-tool="fibula">
+            <div class="grid2">
+              <label>Diâmetro da fíbula (mm) <input type="number" id="fb-diam" value="14" step="0.5" min="8" max="22" /></label>
+              <label>Segmentos
+                <select id="fb-seg"><option value="0">Automático</option><option value="1">1</option><option value="2">2</option><option value="3">3</option><option value="4">4</option></select>
+              </label>
+              <label>Segmento mínimo (mm) <input type="number" id="fb-min" value="20" step="1" min="10" /></label>
+              <label>Desvio máx. (auto, mm) <input type="number" id="fb-maxdev" value="3" step="0.5" min="0.5" /></label>
+              <label>Profundidade do eixo (mm) <input type="number" id="fb-offset" value="7" step="0.5" min="0" /></label>
+            </div>
+            <p class="muted small">Clique, por ordem, ao longo do contorno a reconstruir (do coto proximal ao distal) sobre a mandíbula original, a reconstrução em espelho ou os cotos. Aplicar calcula os segmentos e as osteotomias em cunha.</p>
+            <div id="fb-report"></div>
+            <div class="row">
+              <button class="btn" id="fb-stl-segs" disabled>STL segmentos</button>
+              <button class="btn" id="fb-stl-guide" disabled>STL guia de corte</button>
+              <button class="btn" id="fb-clear" disabled>Limpar</button>
+            </div>
           </div>
 
           <div class="tool hidden" data-tool="measure">

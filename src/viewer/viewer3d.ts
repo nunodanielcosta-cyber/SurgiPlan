@@ -299,6 +299,35 @@ export class Viewer3D {
     this.needsRender = true;
   }
 
+  private customs = new Map<string, THREE.Mesh>();
+  /** Malhas auxiliares (ex.: segmentos de fíbula planeados). mesh = null remove. */
+  setCustomMesh(name: string, mesh: MeshData | null, color = '#ffffff', opacity = 1) {
+    const old = this.customs.get(name);
+    if (old) {
+      old.geometry.dispose();
+      this.patient.remove(old);
+      this.customs.delete(name);
+    }
+    if (mesh && mesh.indices.length) {
+      const g = new THREE.BufferGeometry();
+      g.setAttribute('position', new THREE.BufferAttribute(mesh.positions, 3));
+      g.setAttribute('normal', new THREE.BufferAttribute(mesh.normals, 3));
+      g.setIndex(new THREE.BufferAttribute(mesh.indices, 1));
+      const mat = new THREE.MeshStandardMaterial({ color, roughness: 0.6, transparent: opacity < 1, opacity, side: THREE.DoubleSide });
+      mat.clippingPlanes = this.clipPlanes;
+      patchBackfaceBias(mat, 0.35, 0.2);
+      const m = new THREE.Mesh(g, mat);
+      m.name = name;
+      this.customs.set(name, m);
+      this.patient.add(m);
+    }
+    this.needsRender = true;
+  }
+
+  clearCustom(prefix: string) {
+    for (const k of [...this.customs.keys()]) if (k.startsWith(prefix)) this.setCustomMesh(k, null);
+  }
+
   /** Planos de corte em LPS: mantém os pontos com sign*(p[axis] − value) ≤ 0. */
   setClipping(planes: { axis: 0 | 1 | 2; value: number; keepBelow: boolean }[]) {
     this.clipPlanes.length = 0;
