@@ -83,7 +83,7 @@ describe('DICOM', () => {
   const s = ph.spacing[0];
   const probes: Vec3[] = [[0, -26, -130], [-30, -70, 22], [0, 32, -100], [40, -60, -45], [0, 0, 60]];
 
-  it('série axial (ordem baralhada) → volume igual ao original', () => {
+  it('série axial (ordem baralhada) → volume igual ao original', async () => {
     const files: ArrayBuffer[] = [];
     for (let k = 0; k < nz; k++) {
       const px = new Int16Array(nx * ny);
@@ -93,7 +93,7 @@ describe('DICOM', () => {
         ipp: [ph.origin[0], ph.origin[1], ph.origin[2] + k * s], pixels: px, series: '1.2.3', instance: k + 1,
       }));
     }
-    const slices = shuffle(files).map((f) => parseDicomSlice(f)!);
+    const slices = (await Promise.all(shuffle(files).map((f) => parseDicomSlice(f)))).map((x) => x!);
     expect(slices.every(Boolean)).toBe(true);
     expect(summarizeSeries(slices)).toHaveLength(1);
     const vol = buildVolumeFromSlices(slices, 50e6);
@@ -102,7 +102,7 @@ describe('DICOM', () => {
     for (const p of probes) expect(Math.abs(at(vol, p) - at(ph, p))).toBeLessThan(2);
   });
 
-  it('série sagital (orientação não axial) → reamostrada para LPS', () => {
+  it('série sagital (orientação não axial) → reamostrada para LPS', async () => {
     // cortes sagitais: linhas ao longo de y (posterior), colunas ao longo de -z (de cima para baixo)
     const files: ArrayBuffer[] = [];
     for (let i = 0; i < nx; i++) {
@@ -117,12 +117,12 @@ describe('DICOM', () => {
         modality: 'MR',
       }));
     }
-    const vol = buildVolumeFromSlices(shuffle(files).map((f) => parseDicomSlice(f)!), 50e6);
+    const vol = buildVolumeFromSlices((await Promise.all(shuffle(files).map((f) => parseDicomSlice(f)))).map((x) => x!), 50e6);
     expect(vol.modality).toBe('MR');
     for (const p of probes) expect(Math.abs(at(vol, p) - at(ph, p))).toBeLessThan(2);
   });
 
-  it('ficheiros que não são DICOM são ignorados', () => {
-    expect(parseDicomSlice(new TextEncoder().encode('olá').buffer as ArrayBuffer)).toBeNull();
+  it('ficheiros que não são DICOM são ignorados', async () => {
+    expect(await parseDicomSlice(new TextEncoder().encode('olá').buffer as ArrayBuffer)).toBeNull();
   });
 });

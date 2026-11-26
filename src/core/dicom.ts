@@ -4,6 +4,7 @@ import type { DataSet } from 'dicom-parser';
 // O pacote é UMD/CommonJS: consoante o bundler, as funções estão no namespace ou em .default
 const dicomParser: typeof dicomParserNs = ((dicomParserNs as any).default ?? dicomParserNs) as typeof dicomParserNs;
 import type { Modality, Vec3, Volume } from './volume';
+import { decodeFrame, SUPPORTED_COMPRESSED_TS, UNCOMPRESSED_TS } from './codecs';
 
 export interface DicomSlice {
   seriesUID: string;
@@ -28,8 +29,6 @@ export interface SeriesSummary {
   count: number;
 }
 
-const UNCOMPRESSED = new Set(['1.2.840.10008.1.2', '1.2.840.10008.1.2.1', '1.2.840.10008.1.2.2']);
-
 function numbers(ds: DataSet, tag: string, n: number): number[] | null {
   const s = ds.string(tag);
   if (!s) return null;
@@ -38,8 +37,11 @@ function numbers(ds: DataSet, tag: string, n: number): number[] | null {
   return parts;
 }
 
-/** Lê um ficheiro DICOM; devolve null se não for uma imagem utilizável. Lança erro se comprimido. */
-export function parseDicomSlice(buf: ArrayBuffer): DicomSlice | null {
+/**
+ * Lê um ficheiro DICOM (não comprimido ou comprimido: RLE, JPEG Lossless, JPEG baseline,
+ * JPEG-LS, JPEG 2000). Devolve null se não for uma imagem utilizável.
+ */
+export async function parseDicomSlice(buf: ArrayBuffer): Promise<DicomSlice | null> {
   const bytes = new Uint8Array(buf);
   let ds: DataSet;
   try {
@@ -50,11 +52,8 @@ export function parseDicomSlice(buf: ArrayBuffer): DicomSlice | null {
   const pixEl = ds.elements.x7fe00010;
   if (!pixEl) return null;
   const ts = ds.string('x00020010') ?? '1.2.840.10008.1.2';
-  if (!UNCOMPRESSED.has(ts)) {
-    throw new Error(
-      `Sintaxe de transferência comprimida (${ts}) não suportada nesta versão. ` +
-        'Converta para DICOM não comprimido (ex.: "gdcmconv --raw" ou "dcmdjpeg").',
-    );
+  if (!UNCOMPRESSED_TS.has(ts) && !SUPPORTED_COMPRESSED_TS.has(ts)) {
+    throw new Error(`Sintaxe de transferência ${ts} não suportada. Converta para DICOM não comprimido (ex.: "gdcmconv --raw").`);
   }
   const littleEndian = ts !== '1.2.840.10008.1.2.2';
   const rows = ds.uint16('x00280010') ?? 0;
@@ -69,22 +68,31 @@ export function parseDicomSlice(buf: ArrayBuffer): DicomSlice | null {
   const signed = (ds.uint16('x00280103') ?? 0) === 1;
   const slope = ds.floatString('x00281053') ?? 1;
   const intercept = ds.floatString('x00281052') ?? 0;
-
   const n = rows * cols;
-  const pixels = new Float32Array(n);
-  const view = new DataView(bytes.buffer, bytes.byteOffset + pixEl.dataOffset, Math.min(pixEl.length, bytes.length - pixEl.dataOffset));
-  if (bits === 16) {
-    if (view.byteLength < n * 2) return null;
-    for (let i = 0; i < n; i++) pixels[i] = (signed ? view.getInt16(i * 2, littleEndian) : view.getUint16(i * 2, littleEndian)) * slope + intercept;
-  } else if (bits === 8) {
-    if (view.byteLength < n) return null;
-    for (let i = 0; i < n; i++) pixels[i] = (signed ? view.getInt8(i) : view.getUint8(i)) * slope + intercept;
-  } else if (bits === 32) {
-    if (view.byteLength < n * 4) return null;
-    for (let i = 0; i < n; i++) pixels[i] = (signed ? view.getInt32(i * 4, littleEndian) : view.getUint32(i * 4, littleEndian)) * slope + intercept;
+  let pixels: Float32Array;
+
+  if (UNCOMPRESSED_TS.has(ts)) {
+    pixels = new Float32Array(n);
+    const view = new DataView(bytes.buffer, bytes.byteOffset + pixEl.dataOffset, Math.min(pixEl.length, bytes.length - pixEl.dataOffset));
+    if (bits === 16) {
+      if (view.byteLength < n * 2) return null;
+      for (let i = 0; i < n; i++) pixels[i] = signed ? view.getInt16(i * 2, littleEndian) : view.getUint16(i * 2, littleEndian);
+    } else if (bits === 8) {
+      if (view.byteLength < n) return null;
+      for (let i = 0; i < n; i++) pixels[i] = signed ? view.getInt8(i) : view.getUint8(i);
+    } else if (bits === 32) {
+      if (view.byteLength < n * 4) return null;
+      for (let i = 0; i < n; i++) pixels[i] = signed ? view.getInt32(i * 4, littleEndian) : view.getUint32(i * 4, littleEndian);
+    } else {
+      return null;
+    }
   } else {
-    return null;
+    if (!pixEl.encapsulatedPixelData || !pixEl.fragments?.length) return null;
+    // uma imagem por ficheiro: junta todos os fragmentos
+    const frame = dicomParser.readEncapsulatedPixelDataFromFragments(ds, pixEl, 0, pixEl.fragments.length) as Uint8Array;
+    pixels = await decodeFrame(ts, frame, { rows, cols, bitsAllocated: bits, signed });
   }
+  if (slope !== 1 || intercept !== 0) for (let i = 0; i < n; i++) pixels[i] = pixels[i] * slope + intercept;
 
   return {
     seriesUID: ds.string('x0020000e') ?? 'desconhecida',

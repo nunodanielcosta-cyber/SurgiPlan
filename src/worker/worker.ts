@@ -4,6 +4,9 @@ import { meshBody, meshLabel } from '../core/meshing';
 import { LABEL_SKIN } from '../core/labels';
 import { makePhantom } from '../core/phantom';
 import { segment } from '../core/segmentation';
+import { configureWasm } from '../core/codecs';
+import openjpegWasmUrl from '@cornerstonejs/codec-openjpeg/decodewasm?url';
+import charlsWasmUrl from '@cornerstonejs/codec-charls/decodewasm?url';
 import type { WorkerRequest, WorkerResponse } from './protocol';
 
 const ctx = self as unknown as DedicatedWorkerGlobalScope;
@@ -12,7 +15,10 @@ function post(msg: WorkerResponse, transfer: Transferable[] = []) {
   ctx.postMessage(msg, transfer);
 }
 
-ctx.onmessage = (ev: MessageEvent<WorkerRequest>) => {
+// WebAssembly dos codecs JPEG 2000 / JPEG-LS: o Vite copia os .wasm como recursos estáticos
+configureWasm({ openjpeg: { url: openjpegWasmUrl }, charls: { url: charlsWasmUrl } });
+
+ctx.onmessage = async (ev: MessageEvent<WorkerRequest>) => {
   const req = ev.data;
   const progress = (message: string) => post({ id: req.id, type: 'progress', message });
   try {
@@ -27,15 +33,15 @@ ctx.onmessage = (ev: MessageEvent<WorkerRequest>) => {
         const slices: DicomSlice[] = [];
         const warnings: string[] = [];
         let compressedError: string | null = null;
-        req.files.forEach((buf, i) => {
+        for (let i = 0; i < req.files.length; i++) {
           if (i % 25 === 0) progress(`A ler DICOM… ${i}/${req.files.length}`);
           try {
-            const s = parseDicomSlice(buf);
+            const s = await parseDicomSlice(req.files[i]);
             if (s) slices.push(s);
           } catch (e) {
             compressedError = (e as Error).message;
           }
-        });
+        }
         if (!slices.length) throw new Error(compressedError ?? 'Nenhuma imagem DICOM válida encontrada.');
         if (compressedError) warnings.push(`Alguns ficheiros foram ignorados: ${compressedError}`);
         const series = summarizeSeries(slices);
