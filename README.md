@@ -78,28 +78,41 @@ npm run build      # versão estática em dist/ (pode ser alojada em qualquer se
 
 ### IA de segmentação no navegador
 
-- Modelo incluído no manifesto: **TotalSegmentator `headneck_bones_vessels`** (carótidas internas, jugulares internas,
-  cartilagens tiroide e cricoide, hioide, via aérea laríngea, arcadas zigomáticas, apófises estiloides), licença
-  Apache-2.0 (Wasserthal et al.).
-- O ficheiro `.onnx` (≈ 120 MB) não está no repositório. Gere-o uma vez:
-  ```bash
-  pip install TotalSegmentator onnx onnxruntime
-  totalseg_download_weights -t headneck_bones_vessels      # ou descarregue o zip das releases do TotalSegmentator
-  python tools/export_nnunet_onnx.py ~/.totalsegmentator/nnunet/results/Dataset776_headneck_bones_vessels_492subj/nnUNetTrainer_DASegOrd0_NoMirroring__nnUNetPlans__3d_fullres_high headneck_bones_vessels.onnx --id headneck_bones_vessels
-  ```
-  e carregue-o em "Estruturas → Segmentação automática (IA) → Carregar modelo" (fica guardado no navegador), ou
-  publique-o em `models/headneck_bones_vessels.onnx` junto da aplicação. O mesmo script exporta outras tarefas
-  nnU-Net / TotalSegmentator (com o respetivo manifesto `.json`).
-- A imagem é amostrada **diretamente dos cortes DICOM originais** na grelha do modelo (0,75 × 0,75 × 1 mm, RAS),
-  com B-spline cúbica no plano e vizinho mais próximo entre cortes em séries anisotrópicas (como o nnU-Net),
-  normalização TAC, janela deslizante com ponderação gaussiana e argmax — equivalente ao nnU-Net v2.
-- Desempenho: ~20 s por janela em WebAssembly (4 threads), muito menos com WebGPU. O servidor tem de enviar os
-  cabeçalhos COOP/COEP (já configurados no `vite dev/preview`) para o WebAssembly multi-thread.
-- **Validação** (TAC cervical real do TCIA, região de 15 × 14 × 10 cm):
-  - motor do SurgiPlan vs nnU-Net (PyTorch) com a mesma entrada: **99,998 %** dos voxels iguais, Dice ≥ 0,999 em
-    todas as estruturas;
-  - pipeline completo vs nnU-Net a partir da imagem original: Dice 0,92–0,96 (jugulares, cartilagens, hioide, via
-    aérea) e 0,85–0,88 (carótidas internas) — diferenças de reamostragem/alinhamento de grelha em cortes de 2 mm.
+Modelos abertos do **TotalSegmentator** (Wasserthal et al.), exportados para ONNX e executados no navegador
+(ONNX Runtime Web: WebGPU, ou WebAssembly multi-thread). Escolhem-se vários de uma vez (conjuntos pré-definidos) e
+correm em sequência; cada classe passa a ser uma estrutura nomeada (vasos, nervos e canais = críticas).
+
+| Modelo | Estruturas |
+|---|---|
+| Mandíbula, dentes e crânio | mandíbula, dentes superiores/inferiores, crânio, seios maxilares e frontais |
+| Ossos e vasos do pescoço | carótidas e jugulares internas, cartilagens tiroide/cricoide, hioide, via aérea laríngea, arcadas zigomáticas, estiloides |
+| Glândulas e cavidades | parótidas, submandibulares, olhos, cristalinos, nervos óticos, naso/oro/hipofaringe, fossas nasais, canais auditivos, palato |
+| Músculos da cabeça | masséter, temporal, pterigoides, língua, digástrico |
+| Músculos do pescoço (2 partes) | ECM, constritores da faringe, trapézio, platisma, elevador da escápula, escalenos, esternotiroideu, tiro-hioideu, pré-vertebrais |
+| Tiroide, traqueia e esófago · Vértebras C1–T1 · Grandes vasos · Clavículas e medula | do TotalSegmentator geral (1,5 mm), só as classes cervicais |
+| Dentes e canal alveolar inferior | dentes por quadrante, **canais alveolares inferiores** (críticos), canais incisivos, implantes, coroas, pontes — treinado em CBCT (ToothFairy3): validar em TAC |
+
+- **Ficheiros dos modelos** (≈ 60 MB cada, pesos em float16): não estão no repositório. Gere-os uma vez com
+  `bash tools/export_all_models.sh` (requer `pip install TotalSegmentator onnx onnxruntime`) e carregue-os todos de uma
+  vez em "Segmentação automática (IA) → Carregar modelos…" (ficam guardados no navegador), ou publique-os em `models/`.
+- A imagem é amostrada **diretamente dos cortes DICOM originais** na grelha de cada modelo (RAS), com B-spline cúbica no
+  plano e vizinho mais próximo entre cortes anisotrópicos (como o nnU-Net), normalização TAC, janela deslizante com
+  ponderação gaussiana, espelhamento (TTA) quando o modelo o usa, e argmax — equivalente ao nnU-Net v2.
+- Com a **mandíbula da IA**, a ressecção segmentar e os guias de corte ficam limitados à mandíbula (sem "fugir" para a
+  maxila ou dentes em oclusão); o **canal alveolar inferior** entra nos alertas das osteotomias.
+- Desempenho em CPU (WebAssembly, 4 threads): ~20 s por janela 96×160×160; o painel estima o tempo total. Com WebGPU é
+  muito mais rápido. O servidor tem de enviar COOP/COEP (configurado no `vite dev/preview`).
+- **Validação** (TAC cervical real do TCIA): motor do SurgiPlan vs nnU-Net com a mesma entrada: 99,998 % dos voxels
+  iguais; pipeline completo: Dice 0,92–0,96 (estruturas maiores) e 0,85–0,88 (carótidas internas). Exportação com pesos
+  float16: argmax 99,99–100 % igual ao PyTorch em todos os modelos.
+
+### Adenopatias cervicais (deteção assistida)
+
+Não existe modelo aberto de IA para gânglios cervicais. O SurgiPlan propõe **candidatos** (nódulos de partes moles
+rodeados de gordura, fora das estruturas já segmentadas — corra antes a IA "Marcos para níveis ganglionares"), mede o
+**eixo curto axial** (suspeito ≥ 10 mm, ≥ 11 mm no nível II), assinala forma arredondada e possível necrose central e
+atribui o **nível I–VI** (Som et al.) a partir do hioide, cricoide, ECM, submandibulares, carótidas e clavículas.
+**Cada candidato tem de ser confirmado ou rejeitado** pelo cirurgião; os confirmados ficam no plano e no registo.
 
 ### Validação com dados reais
 
@@ -138,9 +151,11 @@ que um corte expõe sempre os planos reais da imagem do doente.
 
 ## Limitações atuais e próximos passos
 
-- IA: só a tarefa `headneck_bones_vessels` vem pré-configurada (outras via manifesto); a região é escolhida por
-  intervalo axial (o TotalSegmentator recorta automaticamente com outro modelo); o ficheiro do modelo tem de ser
-  gerado/fornecido; sem pós-processamento (ex.: remoção de pequenas ilhas).
+- IA: a região é escolhida por intervalo axial (o TotalSegmentator recorta automaticamente com outro modelo); os
+  ficheiros dos modelos têm de ser gerados/fornecidos; sem pós-processamento (ex.: remoção de pequenas ilhas); em CPU,
+  o conjunto completo numa região grande demora dezenas de minutos.
+- Adenopatias: deteção por critérios de imagem (não é IA treinada) — sensível a gânglios em contacto com músculos não
+  segmentados e a cortes espessos; os níveis são aproximados e dependem dos marcos disponíveis.
 - Mandíbula: a espessura e os furos dos guias são fixos por defeito (3 mm, Ø 1,8 mm); a placa é um gabarito de
   moldagem (não substitui o desenho do fabricante); não há ainda guia para a fíbula com orientação de pedículo.
 - DICOM JPEG Extended 12 bits (1.2.840.10008.1.2.4.51) e multi-frame ainda não suportados; RTSTRUCT / DICOM SEG

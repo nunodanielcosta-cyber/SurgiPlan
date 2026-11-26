@@ -30,6 +30,8 @@ def main():
     ap.add_argument("--fold", default="0")
     ap.add_argument("--checkpoint", default="checkpoint_final.pth")
     ap.add_argument("--opset", type=int, default=17)
+    ap.add_argument("--fp16-weights", action="store_true",
+                    help="guarda os pesos em float16 (ficheiro ~metade); o cálculo continua em float32")
     args = ap.parse_args()
 
     from nnunetv2.inference.predict_from_raw_data import nnUNetPredictor
@@ -44,6 +46,11 @@ def main():
     net.eval()
 
     cm = pred.configuration_manager
+    trainer_name = os.path.basename(os.path.normpath(args.model_dir)).split("__")[0]
+    # eixos de espelhamento usados na inferência (TTA) por este treinador
+    mirror_axes = []
+    if not "NoMirroring" in trainer_name:
+        mirror_axes = [0, 1] if "onlyMirror01" in trainer_name else [0, 1, 2]
     pm = pred.plans_manager
     patch = [int(x) for x in cm.patch_size]
     spacing = [float(x) for x in cm.spacing]
@@ -75,6 +82,7 @@ def main():
         "spacing": spacing,
         "patchSize": patch,
         "stepFraction": 0.5,
+        "mirrorAxes": mirror_axes,
         "normalization": norm,
         "classes": classes,
         "modality": "CT" if scheme == "CTNormalization" else "MR",
@@ -90,10 +98,35 @@ def main():
     t = rng.normal(0, 1, size=(1, 1, *patch)).astype(np.float32)
     with torch.no_grad():
         ref = net(torch.from_numpy(t)).numpy()
+    if args.fp16_weights:
+        to_fp16_weights(args.out_onnx)
     sess = ort.InferenceSession(args.out_onnx, providers=["CPUExecutionProvider"])
     out = sess.run(["logits"], {"input": t})[0]
     print(f"classes={num_classes} patch={patch} spacing={spacing}")
     print(f"max |pytorch - onnx| = {np.abs(ref - out).max():.2e}; argmax igual em {(ref.argmax(1) == out.argmax(1)).mean() * 100:.3f}% dos voxels")
+
+
+def to_fp16_weights(path):
+    """Pesos float32 → float16 + nó Cast para float32 (o ONNX Runtime calcula em float32)."""
+    import onnx
+    from onnx import helper, numpy_helper, TensorProto
+    m = onnx.load(path)
+    g = m.graph
+    casts, keep = [], []
+    for init in g.initializer:
+        arr = numpy_helper.to_array(init)
+        if arr.dtype == np.float32 and arr.size >= 256:
+            h = numpy_helper.from_array(arr.astype(np.float16), init.name + "__fp16")
+            keep.append(h)
+            casts.append(helper.make_node("Cast", [h.name], [init.name], to=TensorProto.FLOAT, name=init.name + "__cast"))
+        else:
+            keep.append(init)
+    del g.initializer[:]
+    g.initializer.extend(keep)
+    nodes = list(g.node)
+    del g.node[:]
+    g.node.extend(casts + nodes)
+    onnx.save(m, path)
 
 
 if __name__ == "__main__":

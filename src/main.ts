@@ -16,6 +16,7 @@ import { FibulaTool } from './ui/fibulaTool';
 import { AiTool } from './ui/aiTool';
 import { MandibleTool } from './ui/mandibleTool';
 import { voxelizeSegments } from './core/mandible';
+import { detectNodes, type NodeCandidate } from './core/lymph';
 import { labelAt as aiLabelAt, type ModelGrid } from './ai/preprocess';
 import type { ModelManifest } from './ai/manifest';
 import { packPlan, rleDecode, rleEncode, unpackPlan, volumeChecksum } from './core/planFile';
@@ -183,9 +184,38 @@ function bodyBox(): { lo: Vec3; hi: Vec3 } | null {
 async function applyAiLabels(grid: ModelGrid, labels: Uint8Array, m: ModelManifest): Promise<number> {
   const v = state.volume;
   if (!v || !state.structs) return 0;
-  const [nx, ny, nz] = v.dims;
+  const source = `IA · ${m.name}`;
+  // nome de saída de cada classe (filtro e agrupamento do manifesto)
+  const keep = m.keepClasses ? new Set(m.keepClasses) : null;
+  const outName = new Map<number, string>();
+  for (const [k, name] of Object.entries(m.classes)) {
+    const c = Number(k);
+    if (keep && !keep.has(c)) continue;
+    outName.set(c, m.rename?.[c] ?? name);
+  }
+  // reutiliza estruturas do mesmo modelo (nova execução substitui a anterior)
+  const nameToId = new Map<string, number>();
+  const reused = new Set<number>();
+  for (const d of state.structDefs) if (d.source === source) nameToId.set(d.name, d.id);
+  for (let i = 0; i < state.structs.length; i++) {
+    const s = state.structs[i];
+    if (s && [...nameToId.values()].includes(s)) state.structs[i] = 0;
+  }
   const classToStruct = new Map<number, number>();
+  const reserved = new Set<number>();
+  for (const [c, raw] of outName) {
+    const { name } = prettyName(raw);
+    let sid = nameToId.get(name);
+    if (sid === undefined) {
+      if (state.structDefs.length + reserved.size >= MAX_STRUCTURES) continue;
+      sid = nextStructId(reserved);
+      nameToId.set(name, sid);
+    } else reused.add(sid);
+    reserved.add(sid);
+    classToStruct.set(c, sid);
+  }
   const counts = new Map<number, number>();
+  const [nx, ny, nz] = v.dims;
   let p = 0;
   for (let k = 0; k < nz; k++) {
     const z = v.origin[2] + k * v.spacing[2];
@@ -194,30 +224,132 @@ async function applyAiLabels(grid: ModelGrid, labels: Uint8Array, m: ModelManife
       for (let i = 0; i < nx; i++, p++) {
         const c = aiLabelAt(grid, labels, v.origin[0] + i * v.spacing[0], y, z);
         if (!c || state.structs[p]) continue;
-        let sid = classToStruct.get(c);
-        if (sid === undefined) {
-          if (state.structDefs.length + classToStruct.size >= MAX_STRUCTURES) continue;
-          sid = nextStructId(new Set(classToStruct.values()));
-          classToStruct.set(c, sid);
-        }
+        const sid = classToStruct.get(c);
+        if (sid === undefined) continue;
         state.structs[p] = sid;
         counts.set(sid, (counts.get(sid) ?? 0) + 1);
       }
     }
   }
-  const added: number[] = [];
+  const touched: number[] = [];
   for (const [c, sid] of classToStruct) {
-    if (!counts.get(sid)) continue;
-    const { name, critical } = prettyName(m.classes[c] ?? `classe_${c}`);
-    state.structDefs.push({ id: sid, name, color: defaultColor(name, sid), visible: true, opacity: 1, critical, marginMm: 5, source: `IA · ${m.name}` });
-    added.push(sid);
+    if (touched.includes(sid)) continue;
+    const exists = state.structDefs.find((d) => d.id === sid);
+    if (!counts.get(sid)) {
+      if (exists) {
+        state.structDefs = state.structDefs.filter((d) => d.id !== sid);
+        viewer.removeMesh(STRUCT_MESH_OFFSET + sid);
+      }
+      continue;
+    }
+    if (!exists) {
+      const { name, critical } = prettyName(outName.get(c)!);
+      state.structDefs.push({ id: sid, name, color: defaultColor(name, sid), visible: true, opacity: 1, critical, marginMm: 5, source });
+    }
+    touched.push(sid);
   }
   renderStructures();
   renderSlices();
-  await remeshStructs(added);
+  await remeshStructs(touched);
   await updateCritical();
   remesh([LABEL_SKIN]);
-  return added.length;
+  return touched.length;
+}
+
+// ---------------------------------------------------------------- adenopatias (deteção assistida)
+const LN_SOURCE = 'deteção assistida de adenopatias';
+let lnCandidates: { c: NodeCandidate; sid: number; status: 'pendente' | 'confirmada' }[] = [];
+
+async function detectLymph() {
+  const v = state.volume;
+  if (!v || !state.labels || !state.depth || !state.structs) return;
+  // remove candidatos pendentes anteriores
+  for (const x of lnCandidates.filter((x) => x.status === 'pendente')) removeStructure(x.sid);
+  lnCandidates = lnCandidates.filter((x) => x.status !== 'pendente');
+  const z0 = Number(($('ln-z0') as HTMLInputElement).value), z1 = Number(($('ln-z1') as HTMLInputElement).value);
+  setBusy(1, 'A procurar adenopatias…');
+  await new Promise((r) => setTimeout(r, 30));
+  try {
+    const names = new Map(state.structDefs.map((d) => [d.id, d.name]));
+    const found = detectNodes(v, state.labels, state.structs, state.depth, names, {
+      zMin: Number.isFinite(z0) ? z0 : v.origin[2], zMax: Number.isFinite(z1) ? z1 : v.origin[2] + v.dims[2] * v.spacing[2], midX: state.midX,
+    }).slice(0, 25);
+    const added: number[] = [];
+    for (const c of found) {
+      if (state.structDefs.length >= MAX_STRUCTURES) break;
+      const sid = nextStructId();
+      for (const i of c.voxels) if (!state.structs[i]) state.structs[i] = sid;
+      const name = `Adenopatia? nível ${c.level} ${c.side === 'mediano' ? '' : c.side} · ${fmt(c.shortAxisMm, 0)} mm`.replace(/\s+/g, ' ');
+      state.structDefs.push({ id: sid, name, color: c.suspicious ? '#c026d3' : '#a78bfa', visible: true, opacity: 1, critical: false, marginMm: 5, source: LN_SOURCE });
+      lnCandidates.push({ c, sid, status: 'pendente' });
+      added.push(sid);
+    }
+    renderStructures();
+    renderLymph();
+    renderSlices();
+    await remeshStructs(added);
+    remesh([LABEL_SKIN]);
+    toast(`${found.length} candidato(s) a adenopatia — confirme ou rejeite cada um.`, true);
+  } finally {
+    setBusy(-1);
+  }
+}
+
+function removeStructure(sid: number) {
+  if (!state.structs) return;
+  for (let i = 0; i < state.structs.length; i++) if (state.structs[i] === sid) state.structs[i] = 0;
+  state.structDefs = state.structDefs.filter((d) => d.id !== sid);
+  viewer.removeMesh(STRUCT_MESH_OFFSET + sid);
+}
+
+function renderLymph() {
+  const el = $('ln-list');
+  el.innerHTML = '';
+  for (const x of lnCandidates) {
+    const row = document.createElement('div');
+    row.className = 'c' + (x.status === 'confirmada' ? ' ok' : '');
+    const c = x.c;
+    row.innerHTML =
+      `<span>${x.status === 'confirmada' ? '✓ ' : ''}Nível <b>${c.level}</b> ${c.side} · eixo curto ${fmt(c.shortAxisMm, 1)} mm · longo ${fmt(c.longAxisMm, 1)} mm` +
+      `${c.reasons.length ? `<br><span class="s">${c.reasons.join(' · ')}</span>` : ''}</span>` +
+      (x.status === 'pendente' ? `<button class="btn" title="Confirmar">✓</button><button class="btn" title="Rejeitar">✕</button>` : '<span></span><span></span>');
+    row.onclick = (e) => {
+      if ((e.target as HTMLElement).tagName === 'BUTTON') return;
+      const v = state.volume!;
+      setCursor([0, 1, 2].map((a) => Math.round((c.center[a] - v.origin[a]) / v.spacing[a])) as Vec3);
+    };
+    const btns = row.querySelectorAll('button');
+    if (btns.length) {
+      btns[0].onclick = () => {
+        x.status = 'confirmada';
+        const d = state.structDefs.find((s) => s.id === x.sid);
+        if (d) d.name = d.name.replace('Adenopatia?', 'Adenopatia');
+        state.notes.push(`Adenopatia confirmada · nível ${c.level} ${c.side} · eixo curto ${fmt(c.shortAxisMm, 1)} mm${c.reasons.length ? ` <span class="m">(${c.reasons.join(', ')})</span>` : ''}`);
+        renderStructures();
+        renderLymph();
+        renderLog();
+      };
+      btns[1].onclick = () => {
+        removeStructure(x.sid);
+        lnCandidates = lnCandidates.filter((y) => y !== x);
+        renderStructures();
+        renderLymph();
+        renderSlices();
+        remesh([LABEL_SKIN]);
+      };
+    }
+    el.appendChild(row);
+  }
+}
+
+/** Máscara dos voxels das estruturas cujo nome corresponde (null se não houver). */
+function structMaskByName(re: RegExp): Uint8Array | null {
+  if (!state.structs) return null;
+  const ids = new Set(state.structDefs.filter((d) => re.test(d.name)).map((d) => d.id));
+  if (!ids.size) return null;
+  const m = new Uint8Array(state.structs.length);
+  for (let i = 0; i < m.length; i++) if (ids.has(state.structs[i])) m[i] = 1;
+  return m;
 }
 
 /** Regista uma alteração feita por uma ferramenta (histórico + desfazer + remalhar). Devolve o índice. */
@@ -244,6 +376,7 @@ const mandibleTool = new MandibleTool({
     renderLog();
   },
   busy: (on, msg) => setBusy(on ? 1 : -1, msg),
+  mandibleMask: () => structMaskByName(/^mandíbula$/i),
 });
 
 const fibulaTool = new FibulaTool({
@@ -406,6 +539,10 @@ async function runSegmentation() {
     }
     for (const id of ['btn-stl-all', 'btn-shot', 'btn-reset'] as const) ($(id) as HTMLButtonElement).disabled = false;
     aiTool.onVolume();
+    ($('ln-z0') as HTMLInputElement).value = ($('ai-z0') as HTMLInputElement).value;
+    ($('ln-z1') as HTMLInputElement).value = ($('ai-z1') as HTMLInputElement).value;
+    lnCandidates = [];
+    renderLymph();
   } catch (e) {
     toast(`Erro na segmentação: ${(e as Error).message}`);
   }
@@ -1471,6 +1608,7 @@ setMode('navigate');
 // arranque automático com o fantoma (?demo)
 if (new URLSearchParams(location.search).has('demo')) loadPhantom().catch((e) => toast(e.message));
 $('btn-grow').onclick = () => setMode('grow');
+$('ln-run').onclick = () => detectLymph().catch((e) => toast(e.message));
 $('fb-from-mand').onclick = () => {
   if (mandibleTool.points.length < 2) {
     toast('Marque primeiro as osteotomias na ferramenta Mandíbula.');

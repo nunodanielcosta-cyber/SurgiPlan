@@ -6,7 +6,7 @@ import * as nifti from 'nifti-reader-js';
 import type { Diff } from './edits';
 import type { Dims, Vec3, Volume } from './volume';
 
-export const MAX_STRUCTURES = 140;
+export const MAX_STRUCTURES = 150;
 /** Código da cor de estrutura nos vértices da superfície corporal (tecidos usam 1..6). */
 export const STRUCT_CODE_OFFSET = 100;
 
@@ -64,17 +64,71 @@ const PT: Record<string, string> = {
   eye: 'Globo ocular',
   tumor: 'Tumor',
   lymph_node: 'Gânglio linfático',
+  // craniofacial
+  head: 'Cabeça (contorno)',
+  sinus_maxillary: 'Seio maxilar',
+  sinus_frontal: 'Seio frontal',
+  // glândulas e cavidades
+  eye_lens: 'Cristalino',
+  nasopharynx: 'Nasofaringe',
+  oropharynx: 'Orofaringe',
+  hypopharynx: 'Hipofaringe',
+  nasal_cavity: 'Fossa nasal',
+  auditory_canal: 'Canal auditivo',
+  soft_palate: 'Palato mole',
+  hard_palate: 'Palato duro',
+  // ossos e vasos
+  zygomatic_arch: 'Arcada zigomática',
+  styloid_process: 'Apófise estiloide',
+  // músculos da cabeça
+  lateral_pterygoid: 'Músculo pterigoide lateral',
+  medial_pterygoid: 'Músculo pterigoide medial',
+  tongue: 'Língua',
+  // músculos do pescoço
+  superior_pharyngeal_constrictor: 'Constritor superior da faringe',
+  middle_pharyngeal_constrictor: 'Constritor médio da faringe',
+  inferior_pharyngeal_constrictor: 'Constritor inferior da faringe',
+  levator_scapulae: 'Músculo elevador da escápula',
+  anterior_scalene: 'Músculo escaleno anterior',
+  middle_scalene: 'Músculo escaleno médio',
+  posterior_scalene: 'Músculo escaleno posterior',
+  sterno_thyroid: 'Músculo esternotiroideu',
+  thyrohyoid: 'Músculo tiro-hioideu',
+  prevertebral: 'Músculos pré-vertebrais',
+  // TotalSegmentator "total"
+  subclavian_vein: 'Veia subclávia',
+  superior_vena_cava: 'Veia cava superior',
+  aorta: 'Aorta',
+  clavicula: 'Clavícula',
+  autochthon: 'Músculos paravertebrais',
+  brain: 'Encéfalo',
+  // dentes (ToothFairy3)
+  inferior_alveolar_canal: 'Canal alveolar inferior (nervo)',
+  mandibular_incisive_canal: 'Canal incisivo mandibular',
+  lingual_canal: 'Canal lingual',
+  implant: 'Implante dentário',
+  crown: 'Coroa dentária',
+  bridge: 'Ponte dentária',
+  teeth_q1: 'Dentes 1.º quadrante (sup. dto.)',
+  teeth_q2: 'Dentes 2.º quadrante (sup. esq.)',
+  teeth_q3: 'Dentes 3.º quadrante (inf. esq.)',
+  teeth_q4: 'Dentes 4.º quadrante (inf. dto.)',
 };
-const CRITICAL_KEYS = ['carotid', 'jugular', 'vertebral_artery', 'subclavian', 'brachiocephalic', 'nerve', 'spinal_cord', 'plexus', 'optic'];
+const CRITICAL_KEYS = ['carotid', 'jugular', 'vertebral_artery', 'subclavian', 'brachiocephalic', 'nerve', 'spinal_cord', 'plexus', 'optic', 'alveolar_canal', 'vena_cava', 'aorta'];
 
 export function prettyName(raw: string): { name: string; critical: boolean } {
   let base = raw.replace(/\.nii(\.gz)?$/i, '').replace(/^.*[\\/]/, '').toLowerCase();
   let side = '';
   const m = base.match(/_(left|right|l|r)$/);
+  const pre = base.match(/^(left|right)_/);
   if (m) {
     side = m[1].startsWith('l') ? ' esq.' : ' dta.';
     base = base.slice(0, -m[0].length);
+  } else if (pre) {
+    side = pre[1] === 'left' ? ' esq.' : ' dta.';
+    base = base.slice(pre[0].length);
   }
+  base = base.replace(/_fdi\d+$/, '');
   const critical = CRITICAL_KEYS.some((k) => base.includes(k));
   let name = PT[base];
   if (!name) {

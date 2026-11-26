@@ -140,3 +140,15 @@ figcaption { color: var(--muted); font-size: 12px; margin-bottom: 4px; display: 
 .ai label.col { display: flex; flex-direction: column; gap: 2px; color: var(--muted); font-size: 12px; margin-top: 6px; }
 .ai code { font-size: 11px; }
 #ai-progress progress { width: 100%; }
+
+.ai-models { max-height: 230px; overflow-y: auto; margin: 4px 0; }
+.ai-models .m { display: grid; grid-template-columns: 18px 1fr auto; gap: 6px; align-items: start; padding: 3px 0; border-bottom: 1px solid var(--line); font-size: 12px; }
+.ai-models .m .t { line-height: 1.25; }
+.ai-models .m .d { color: var(--muted); font-size: 11px; }
+.ai-models .m .ok { color: var(--ok); font-size: 11px; white-space: nowrap; }
+.ai-models .m .no { color: var(--warn); font-size: 11px; white-space: nowrap; }
+
+#ln-list .c { display: grid; grid-template-columns: 1fr auto auto; gap: 4px; align-items: center; font-size: 12px; padding: 3px 0; border-bottom: 1px solid var(--line); cursor: pointer; }
+#ln-list .c .s { color: var(--warn); }
+#ln-list .c.ok { color: var(--ok); }
+#ln-list button { font-size: 11px; padding: 1px 6px; }

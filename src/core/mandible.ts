@@ -88,7 +88,7 @@ export interface ResectionResult {
  * Remove o osso entre os dois planos de osteotomia, ligado ao contorno marcado (crescimento a partir
  * do contorno, limitado pelos planos junto a cada osteotomia e por um raio à volta do contorno).
  */
-export function resectSegment(ctx: EditContext, pts: SurfacePoint[], radius = 22, kerf = 1): ResectionResult {
+export function resectSegment(ctx: EditContext, pts: SurfacePoint[], radius = 22, kerf = 1, restrict?: Uint8Array): ResectionResult {
   const { planes, curve } = osteotomyPlanes(ctx, pts);
   const [nx, ny, nz] = ctx.dims, sp = ctx.spacing, o = ctx.origin;
   const bone = new Set([LABEL_BONE, LABEL_RECON]);
@@ -116,7 +116,7 @@ export function resectSegment(ctx: EditContext, pts: SurfacePoint[], radius = 22
           const i = ci + di, j = cj + dj, k = ck + dk;
           if (i < 0 || j < 0 || k < 0 || i >= nx || j >= ny || k >= nz) continue;
           const id = i + nx * (j + ny * k);
-          if (visited[id] || !bone.has(ctx.labels[id])) continue;
+          if (visited[id] || !bone.has(ctx.labels[id]) || (restrict && !restrict[id])) continue;
           if (!admissible(pos(id))) continue;
           visited[id] = 1;
           queue.push(id);
@@ -127,7 +127,7 @@ export function resectSegment(ctx: EditContext, pts: SurfacePoint[], radius = 22
     const i = id % nx, j = Math.floor(id / nx) % ny, k = Math.floor(id / (nx * ny));
     const nb = [i > 0 ? id - 1 : -1, i < nx - 1 ? id + 1 : -1, j > 0 ? id - nx : -1, j < ny - 1 ? id + nx : -1, k > 0 ? id - nx * ny : -1, k < nz - 1 ? id + nx * ny : -1];
     for (const q of nb) {
-      if (q < 0 || visited[q] || !bone.has(ctx.labels[q])) continue;
+      if (q < 0 || visited[q] || !bone.has(ctx.labels[q]) || (restrict && !restrict[q])) continue;
       visited[q] = 1;
       if (admissible(pos(q))) queue.push(q);
     }

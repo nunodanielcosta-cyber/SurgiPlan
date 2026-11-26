@@ -84,12 +84,12 @@
           </div>
           <details id="ai-panel" class="ai">
             <summary>Segmentação automática (IA)</summary>
-            <label class="col">Modelo <select id="ai-model"></select></label>
-            <p class="muted small" id="ai-desc"></p>
+            <div class="presets" id="ai-presets"></div>
+            <div id="ai-models" class="ai-models"></div>
             <p class="small" id="ai-status"></p>
             <div class="row">
               <label class="btn" title="Ficheiro .onnx (e, opcionalmente, o manifesto .json) exportado com tools/export_nnunet_onnx.py">
-                Carregar modelo…
+                Carregar modelos…
                 <input id="ai-file" type="file" multiple accept=".onnx,.json" hidden />
               </label>
               <select id="ai-backend" title="Motor de cálculo">
@@ -108,6 +108,16 @@
               <button class="btn" id="ai-cancel" disabled>Cancelar</button>
             </div>
             <div id="ai-progress" class="hidden"><progress id="ai-prog" max="1" value="0"></progress><span class="muted small" id="ai-pstat"></span></div>
+          </details>
+          <details id="ln-panel" class="ai">
+            <summary>Adenopatias cervicais (deteção assistida)</summary>
+            <p class="muted small">Procura nódulos de partes moles rodeados de gordura, fora das estruturas já segmentadas (corra antes a IA de músculos, glândulas e vasos para menos falsos positivos). Mede o eixo curto axial e atribui o nível ganglionar (I–VI) a partir do hioide, cricoide, ECM, glândulas submandibulares e carótidas. <b>Cada candidato tem de ser confirmado.</b></p>
+            <div class="grid2">
+              <label>Região de (z, mm) <input type="number" id="ln-z0" step="5" /></label>
+              <label>até (z, mm) <input type="number" id="ln-z1" step="5" /></label>
+            </div>
+            <div class="row"><button class="btn primary" id="ln-run">Procurar candidatos</button></div>
+            <div id="ln-list"></div>
           </details>
           <div id="structs"></div>
         </section>

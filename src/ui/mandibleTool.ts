@@ -17,6 +17,8 @@ export interface MandibleDeps {
   toast: (m: string, ok?: boolean) => void;
   log: (html: string) => void;
   busy: (on: boolean, msg?: string) => void;
+  /** voxels da mandíbula segmentada pela IA (null se não existir) */
+  mandibleMask: () => Uint8Array | null;
 }
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
@@ -96,7 +98,8 @@ export class MandibleTool {
     const ctx = this.d.ctx();
     if (!ctx) return null;
     const m = new Uint8Array(ctx.labels.length);
-    for (let i = 0; i < m.length; i++) if (ctx.labels[i] === LABEL_BONE) m[i] = 1;
+    const mand = this.d.mandibleMask();
+    for (let i = 0; i < m.length; i++) if (ctx.labels[i] === LABEL_BONE && (!mand || mand[i])) m[i] = 1;
     // o guia assenta na anatomia pré-operatória: inclui o segmento ressecado
     const diff = this.resectionIdx >= 0 ? this.d.historyDiff(this.resectionIdx) : null;
     if (diff) for (let q = 0; q < diff.indices.length; q++) if (diff.before[q] === LABEL_BONE) m[diff.indices[q]] = 1;
@@ -108,7 +111,8 @@ export class MandibleTool {
     if (!ctx || this.points.length < 2) return;
     this.d.busy(true, 'A ressecar o segmento mandibular…');
     try {
-      const r = resectSegment(ctx, this.points, num('mb-radius', 22));
+      const mand = this.d.mandibleMask();
+      const r = resectSegment(ctx, this.points, num('mb-radius', 22), 1, mand ?? undefined);
       if (!r.diff.indices.length) {
         this.d.toast('Nenhum osso entre os planos: marque as osteotomias sobre a mandíbula.');
         return;
@@ -119,7 +123,7 @@ export class MandibleTool {
         r.diff,
         `Mandibulectomia segmentar · ${fmt(r.lengthMm, 0)} mm ao longo do contorno <span class="m">(${fmt(vol, 2)} cm³ de osso)</span>`,
       );
-      this.report(`Segmento ressecado: ${fmt(r.lengthMm, 0)} mm, ${fmt(vol, 2)} cm³.`);
+      this.report(`Segmento ressecado: ${fmt(r.lengthMm, 0)} mm, ${fmt(vol, 2)} cm³${mand ? ' (limitado à mandíbula segmentada pela IA)' : ''}.`);
     } catch (e) {
       this.d.toast((e as Error).message);
     } finally {

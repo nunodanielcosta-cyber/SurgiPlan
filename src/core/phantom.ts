@@ -69,6 +69,21 @@ export const PHANTOM_STRUCTURES: { name: string; critical: boolean }[] = [
   { name: 'Glândula submandibular dta.', critical: false },
   { name: 'Nervo facial esq. (trajeto estimado)', critical: true },
   { name: 'Nervo facial dta. (trajeto estimado)', critical: true },
+  { name: 'Músculo esternocleidomastoideu esq.', critical: false },
+  { name: 'Músculo esternocleidomastoideu dta.', critical: false },
+  { name: 'Osso hioide', critical: false },
+  { name: 'Cartilagem cricoide', critical: false },
+];
+
+/**
+ * Gânglios linfáticos sintéticos (centro LPS, raios) — NÃO são estruturas conhecidas da aplicação:
+ * servem para testar a deteção assistida de adenopatias. Nível esperado entre parênteses.
+ */
+export const PHANTOM_NODES: { c: Vec3; r: Vec3; level: string }[] = [
+  { c: [-30, -22, -72], r: [6, 6, 7], level: 'II' }, // dta., eixo curto ~12 mm
+  { c: [24, -34, -100], r: [5, 4.5, 6], level: 'III' }, // esq., ~9 mm
+  { c: [-12, -18, -156], r: [4.5, 4.5, 5], level: 'VI' }, // paratraqueal dta.
+  { c: [42, 18, -105], r: [5, 5, 6], level: 'V' }, // esq., posterior ao ECM
 ];
 
 export function makePhantom(spacing = 1.2): Volume {
@@ -186,6 +201,8 @@ export function makePhantomWithStructures(spacing = 1.2): { volume: Volume; stru
     [[sx * 50, 10, -8], [sx * 55, -8, -18], [sx * 58, -34, -6]],
     [[sx * 55, -8, -18], [sx * 57, -36, -32]],
   ];
+ const cricoid = (x: number, y: number, z: number) => Math.max(Math.hypot(x, y + 26) - 12.5, 9 - Math.hypot(x, y + 26), Math.abs(z + 123) - 3);
+  const nodeSDFs = PHANTOM_NODES.map((n) => ellipsoid(n.c, n.r));
   const facialL = ((a, b) => (x: number, y: number, z: number) => Math.min(a(x, y, z), b(x, y, z)))(tube(facialPts(1)[0], 1.6), tube(facialPts(1)[1], 1.4));
   const facialR = ((a, b) => (x: number, y: number, z: number) => Math.min(a(x, y, z), b(x, y, z)))(tube(facialPts(-1)[0], 1.6), tube(facialPts(-1)[1], 1.4));
 
@@ -240,6 +257,13 @@ export function makePhantomWithStructures(spacing = 1.2): { volume: Volume; stru
           else if (submandL(x, y, z) < 0) structs[p] = 8;
           else if (submandR(x, y, z) < 0) structs[p] = 9;
         }
+        if (scmL(x, y, z) < 0) structs[p] = 12;
+        if (scmR(x, y, z) < 0) structs[p] = 13;
+        if (cricoid(x, y, z) < 0 && hu < 100) {
+          hu = 170;
+          structs[p] = 15;
+        }
+        for (const nd of nodeSDFs) if (nd(x, y, z) < 0) hu = 48 + (hash3(k, j, i) - 0.5) * 6;
         if (facialL(x, y, z) < 0) structs[p] = 10;
         if (facialR(x, y, z) < 0) structs[p] = 11;
         if (brain(x, y, z) < 0) hu = 33;
@@ -259,7 +283,10 @@ export function makePhantomWithStructures(spacing = 1.2): { volume: Volume; stru
         }
         const dMand = Math.min(mandBody(x, y, z), ramusL(x, y, z), ramusR(x, y, z), condL(x, y, z), condR(x, y, z));
         if (dMand < 0) hu = mandMarrow(x, y, z) < 0 ? 380 : 1300;
-        if (hyoid(x, y, z) < 0) hu = 900;
+        if (hyoid(x, y, z) < 0) {
+          hu = 900;
+          structs[p] = 14;
+        }
         if (minOf(teeth, x, y, z) < 0) hu = 2200;
         if (minOf(vertebrae, x, y, z) < 0) hu = 700;
         if (canal(x, y, z) < 0) hu = 15;

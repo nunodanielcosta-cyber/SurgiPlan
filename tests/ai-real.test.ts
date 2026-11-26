@@ -18,7 +18,7 @@ const OUT = process.env.SURGIPLAN_AI_OUT;
 
 describe.skipIf(!MODEL || !DICOM || !OUT)('IA com modelo real', () => {
   it('segmenta a ROI do pescoço', async () => {
-    const m = BUILTIN_MODELS[0];
+    const m = BUILTIN_MODELS.find((x) => x.id === (process.env.SURGIPLAN_AI_ID ?? 'headneck_bones_vessels'))!;
     const slices: DicomSlice[] = [];
     for (const f of readdirSync(DICOM!)) {
       const b = readFileSync(join(DICOM!, f));

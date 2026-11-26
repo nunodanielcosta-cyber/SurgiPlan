@@ -113,3 +113,13 @@ describe('estruturas', () => {
     expect(prettyName('vertebrae_C3.nii.gz').name).toBe('Vértebra C3');
   });
 });
+
+describe('nomes das novas estruturas', () => {
+  it('traduz classes do TotalSegmentator e ToothFairy', () => {
+    expect(prettyName('left_inferior_alveolar_canal')).toEqual({ name: 'Canal alveolar inferior (nervo) esq.', critical: true });
+    expect(prettyName('sternocleidomastoid_right').name).toBe('Músculo esternocleidomastoideu dta.');
+    expect(prettyName('mandible').name).toBe('Mandíbula');
+    expect(prettyName('common_carotid_artery_left')).toEqual({ name: 'Artéria carótida comum esq.', critical: true });
+    expect(prettyName('right_mandibular_incisive_canal_fdi104').name).toBe('Canal incisivo mandibular dta.');
+  });
+});
