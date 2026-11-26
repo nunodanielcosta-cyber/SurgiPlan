@@ -1,0 +1,184 @@
+<!doctype html>
+<html lang="pt-PT">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>SurgiPlan – Cabeça e Pescoço</title>
+  </head>
+  <body>
+    <div id="app">
+      <aside id="sidebar">
+        <header class="brand">
+          <h1>SurgiPlan</h1>
+          <span class="tag">Cabeça e pescoço · protótipo</span>
+        </header>
+
+        <section>
+          <h2>1 · Dados de imagem</h2>
+          <div class="row">
+            <label class="btn primary" title="Escolher a pasta com a série DICOM">
+              Abrir pasta DICOM
+              <input id="in-dir" type="file" webkitdirectory multiple hidden />
+            </label>
+            <label class="btn" title="Escolher ficheiros DICOM">
+              Ficheiros…
+              <input id="in-files" type="file" multiple hidden />
+            </label>
+          </div>
+          <button id="btn-phantom" class="btn wide">Carregar fantoma de demonstração</button>
+          <div class="row">
+            <span class="lbl">Resolução de trabalho</span>
+            <select id="sel-quality">
+              <option value="6000000">Rápida</option>
+              <option value="14000000" selected>Normal</option>
+              <option value="28000000">Alta</option>
+            </select>
+          </div>
+          <div class="row hidden" id="series-row">
+            <span class="lbl">Série</span>
+            <select id="sel-series"></select>
+          </div>
+          <p id="vol-info" class="muted">Arraste para aqui uma pasta DICOM (TAC ou RM), ou carregue o fantoma.</p>
+        </section>
+
+        <section>
+          <h2>2 · Segmentação por planos</h2>
+          <div class="grid2" id="seg-params">
+            <label>Limiar corpo/ar <input type="number" id="p-body" step="10" /></label>
+            <label>Osso ≥ <input type="number" id="p-bone" step="10" /></label>
+            <label>Gordura de <input type="number" id="p-fatlo" step="10" /></label>
+            <label>até <input type="number" id="p-fathi" step="10" /></label>
+            <label>Pele (mm) <input type="number" id="p-skin" step="0.5" min="0.5" /></label>
+            <label>Fecho narinas/boca (mm) <input type="number" id="p-close" step="1" min="0" /></label>
+            <label>Suavização malha <input type="number" id="p-smooth" step="0.1" min="0" max="3" value="1.0" /></label>
+          </div>
+          <button id="btn-segment" class="btn wide" disabled>Recalcular segmentação</button>
+          <p class="muted small" id="seg-hint"></p>
+        </section>
+
+        <section>
+          <h2>3 · Camadas anatómicas</h2>
+          <div id="layers"></div>
+          <div class="row">
+            <button class="btn" id="btn-stl-all" disabled>STL (visíveis)</button>
+            <button class="btn" id="btn-shot" disabled>Captura PNG</button>
+          </div>
+        </section>
+
+        <section>
+          <h2>4 · Planos de corte</h2>
+          <div id="clips"></div>
+        </section>
+
+        <section>
+          <h2>5 · Simulação cirúrgica</h2>
+          <div class="modes" id="modes">
+            <button data-mode="navigate" class="mode active" title="Rodar / zoom; clique para posicionar os cortes 2D">Navegar</button>
+            <button data-mode="incision" class="mode" title="Clique na pele para traçar a incisão">Incisão</button>
+            <button data-mode="region" class="mode" title="Contorne uma região para dissecar, ressecar ou reconstruir">Região</button>
+            <button data-mode="measure" class="mode" title="Dois cliques para medir">Medir</button>
+          </div>
+
+          <div class="tool hidden" data-tool="incision">
+            <div class="grid2">
+              <label>Profundidade (mm) <input type="number" id="i-depth" value="10" step="1" min="1" /></label>
+              <label>Abertura à pele (mm) <input type="number" id="i-top" value="6" step="0.5" min="0.5" /></label>
+              <label>Largura no fundo (mm) <input type="number" id="i-bottom" value="1.5" step="0.5" min="0.5" /></label>
+              <label class="chk"><input type="checkbox" id="i-bone" checked /> Não cortar osso</label>
+            </div>
+            <p class="muted small">Clique sucessivamente sobre a pele para desenhar o traçado. Enter = aplicar, Backspace = remover último ponto, Esc = cancelar.</p>
+          </div>
+
+          <div class="tool hidden" data-tool="region">
+            <div class="grid2">
+              <label>Ação
+                <select id="r-mode">
+                  <option value="remove">Dissecar / ressecar</option>
+                  <option value="mirror">Reconstruir por espelho</option>
+                </select>
+              </label>
+              <label>Profundidade (mm) <input type="number" id="r-depth" value="15" step="1" min="1" /></label>
+            </div>
+            <div class="presets">
+              <button class="chip" data-preset="flap">Retalho cutâneo</button>
+              <button class="chip" data-preset="muscle">Até ao plano ósseo</button>
+              <button class="chip" data-preset="bone">Só osso</button>
+              <button class="chip" data-preset="all">Composta</button>
+            </div>
+            <div id="r-tissues" class="tissues"></div>
+            <p class="muted small">Contorne a região clicando na superfície. Na reconstrução por espelho, o defeito é preenchido com a anatomia do lado contralateral (plano médio-sagital: <span id="midx">–</span>).</p>
+          </div>
+
+          <div class="tool hidden" data-tool="measure">
+            <p class="muted small">Clique em dois pontos da superfície para medir a distância.</p>
+          </div>
+
+          <div class="row tool-actions">
+            <button class="btn primary" id="btn-apply" disabled>Aplicar ⏎</button>
+            <button class="btn" id="btn-cancel" disabled>Cancelar</button>
+          </div>
+          <div class="row">
+            <button class="btn" id="btn-undo" disabled>↶ Desfazer</button>
+            <button class="btn" id="btn-redo" disabled>↷ Refazer</button>
+            <button class="btn" id="btn-reset" disabled>Repor</button>
+          </div>
+          <p id="tool-info" class="info"></p>
+        </section>
+
+        <section>
+          <h2>Registo do plano</h2>
+          <ol id="log" class="log"></ol>
+        </section>
+
+        <footer class="disclaimer">
+          Protótipo de investigação. Não é um dispositivo médico certificado; não usar para decisões clínicas sem validação.
+          Os dados são processados apenas localmente no seu navegador.
+        </footer>
+      </aside>
+
+      <main id="viewport">
+        <div id="three"></div>
+        <div id="view-buttons">
+          <button data-view="anterior">Anterior</button>
+          <button data-view="lateral-d">Lat. dta</button>
+          <button data-view="lateral-e">Lat. esq</button>
+          <button data-view="oblíqua">Oblíqua</button>
+          <button data-view="superior">Superior</button>
+          <button data-view="posterior">Posterior</button>
+        </div>
+        <div id="orient"></div>
+        <div id="drop-hint" class="hidden">Largue a pasta DICOM aqui</div>
+      </main>
+
+      <aside id="slices">
+        <div class="row">
+          <span class="lbl">Janela</span>
+          <select id="sel-wl"></select>
+        </div>
+        <div class="row">
+          <span class="lbl">Tecidos</span>
+          <input type="range" id="ov" min="0" max="0.8" step="0.05" value="0.35" />
+        </div>
+        <figure>
+          <figcaption>Axial <span id="pos-axial"></span></figcaption>
+          <canvas id="c-axial"></canvas>
+          <input type="range" id="s-axial" min="0" max="1" value="0" />
+        </figure>
+        <figure>
+          <figcaption>Coronal <span id="pos-coronal"></span></figcaption>
+          <canvas id="c-coronal"></canvas>
+          <input type="range" id="s-coronal" min="0" max="1" value="0" />
+        </figure>
+        <figure>
+          <figcaption>Sagital <span id="pos-sagittal"></span></figcaption>
+          <canvas id="c-sagittal"></canvas>
+          <input type="range" id="s-sagittal" min="0" max="1" value="0" />
+        </figure>
+      </aside>
+    </div>
+
+    <div id="busy" class="hidden"><div class="spinner"></div><span id="busy-msg">A processar…</span></div>
+    <div id="toast" class="hidden"></div>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>

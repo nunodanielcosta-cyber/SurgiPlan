@@ -1,0 +1,160 @@
+import { LABELS } from '../core/labels';
+import type { Vec3, Volume } from '../core/volume';
+
+export type Axis = 'axial' | 'coronal' | 'sagittal';
+
+export interface SliceState {
+  volume: Volume;
+  labels: Uint8Array | null;
+  /** cruzamento atual em índices do volume */
+  cursor: Vec3;
+  window: number;
+  level: number;
+  overlay: number; // opacidade da sobreposição de tecidos (0..1)
+  marks: Vec3[]; // pontos (LPS) a mostrar
+}
+
+const labelRGB = new Map<number, [number, number, number]>(
+  LABELS.map((l) => {
+    const c = parseInt(l.color.slice(1), 16);
+    return [l.id, [(c >> 16) & 255, (c >> 8) & 255, c & 255]];
+  }),
+);
+
+/**
+ * Vista 2D (MPR). Convenção radiológica: na axial e coronal a direita do doente
+ * fica à esquerda do ecrã; na axial o anterior fica em cima; na sagital o anterior à esquerda.
+ */
+export class SliceView {
+  private ctx: CanvasRenderingContext2D;
+  private img: ImageData | null = null;
+  constructor(
+    readonly canvas: HTMLCanvasElement,
+    readonly axis: Axis,
+    private onPick: (ijk: Vec3) => void,
+  ) {
+    this.ctx = canvas.getContext('2d')!;
+    let dragging = false;
+    const handle = (ev: PointerEvent) => {
+      const r = canvas.getBoundingClientRect();
+      const u = ((ev.clientX - r.left) / r.width) * canvas.width;
+      const v = ((ev.clientY - r.top) / r.height) * canvas.height;
+      const ijk = this.lastState ? this.uvToIjk(u, v, this.lastState) : null;
+      if (ijk) this.onPick(ijk);
+    };
+    canvas.addEventListener('pointerdown', (e) => {
+      dragging = true;
+      canvas.setPointerCapture(e.pointerId);
+      handle(e);
+    });
+    canvas.addEventListener('pointermove', (e) => dragging && handle(e));
+    canvas.addEventListener('pointerup', () => (dragging = false));
+  }
+
+  private lastState: SliceState | null = null;
+
+  /** (u,v) no ecrã → eixos do volume */
+  private axes(): { u: 0 | 1 | 2; v: 0 | 1 | 2; w: 0 | 1 | 2; flipV: boolean } {
+    switch (this.axis) {
+      case 'axial':
+        return { u: 0, v: 1, w: 2, flipV: false }; // x→direita, y (posterior)→baixo
+      case 'coronal':
+        return { u: 0, v: 2, w: 1, flipV: true }; // x→direita, z (superior)→cima
+      case 'sagittal':
+        return { u: 1, v: 2, w: 0, flipV: true }; // y→direita (anterior à esquerda), z→cima
+    }
+  }
+
+  private uvToIjk(u: number, v: number, s: SliceState): Vec3 | null {
+    const a = this.axes();
+    const d = s.volume.dims;
+    const iu = Math.floor(u), iv = Math.floor(v);
+    if (iu < 0 || iv < 0 || iu >= d[a.u] || iv >= d[a.v]) return null;
+    const out: Vec3 = [...s.cursor] as Vec3;
+    out[a.u] = iu;
+    out[a.v] = a.flipV ? d[a.v] - 1 - iv : iv;
+    return out;
+  }
+
+  render(s: SliceState) {
+    this.lastState = s;
+    const a = this.axes();
+    const { dims, data } = s.volume;
+    const W = dims[a.u], H = dims[a.v];
+    if (this.canvas.width !== W || this.canvas.height !== H) {
+      this.canvas.width = W;
+      this.canvas.height = H;
+      this.img = null;
+    }
+    if (!this.img) this.img = this.ctx.createImageData(W, H);
+    const px = this.img.data;
+    const w = Math.round(Math.max(0, Math.min(dims[a.w] - 1, s.cursor[a.w])));
+    const lo = s.level - s.window / 2;
+    const scale = 255 / Math.max(1e-6, s.window);
+    const strides = [1, dims[0], dims[0] * dims[1]];
+    const ov = s.overlay;
+    for (let v = 0; v < H; v++) {
+      const gv = a.flipV ? H - 1 - v : v;
+      for (let u = 0; u < W; u++) {
+        const idx = u * strides[a.u] + gv * strides[a.v] + w * strides[a.w];
+        let g = (data[idx] - lo) * scale;
+        g = g < 0 ? 0 : g > 255 ? 255 : g;
+        let r = g, gg = g, b = g;
+        if (s.labels && ov > 0) {
+          const c = labelRGB.get(s.labels[idx]);
+          if (c) {
+            r = r * (1 - ov) + c[0] * ov;
+            gg = gg * (1 - ov) + c[1] * ov;
+            b = b * (1 - ov) + c[2] * ov;
+          }
+        }
+        const o = (v * W + u) * 4;
+        px[o] = r;
+        px[o + 1] = gg;
+        px[o + 2] = b;
+        px[o + 3] = 255;
+      }
+    }
+    this.ctx.putImageData(this.img, 0, 0);
+    // cruz
+    const cu = s.cursor[a.u] + 0.5;
+    const cv = (a.flipV ? H - 1 - s.cursor[a.v] : s.cursor[a.v]) + 0.5;
+    this.ctx.strokeStyle = 'rgba(80,220,255,0.7)';
+    this.ctx.lineWidth = Math.max(0.5, W / 300);
+    this.ctx.beginPath();
+    this.ctx.moveTo(cu, 0);
+    this.ctx.lineTo(cu, H);
+    this.ctx.moveTo(0, cv);
+    this.ctx.lineTo(W, cv);
+    this.ctx.stroke();
+    // marcas (pontos de incisão/contorno) perto deste corte
+    this.ctx.fillStyle = '#ff4fd8';
+    for (const m of s.marks) {
+      const ijk = [
+        (m[0] - s.volume.origin[0]) / s.volume.spacing[0],
+        (m[1] - s.volume.origin[1]) / s.volume.spacing[1],
+        (m[2] - s.volume.origin[2]) / s.volume.spacing[2],
+      ];
+      if (Math.abs(ijk[a.w] - w) > 2) continue;
+      const mu = ijk[a.u] + 0.5;
+      const mv = (a.flipV ? H - 1 - ijk[a.v] : ijk[a.v]) + 0.5;
+      this.ctx.beginPath();
+      this.ctx.arc(mu, mv, Math.max(1.5, W / 120), 0, Math.PI * 2);
+      this.ctx.fill();
+    }
+  }
+
+  /** Proporção física largura/altura (para o CSS). */
+  aspect(vol: Volume): number {
+    const a = this.axes();
+    return (vol.dims[a.u] * vol.spacing[a.u]) / (vol.dims[a.v] * vol.spacing[a.v]);
+  }
+
+  sliceCount(vol: Volume): number {
+    return vol.dims[this.axes().w];
+  }
+
+  sliceAxis(): 0 | 1 | 2 {
+    return this.axes().w;
+  }
+}

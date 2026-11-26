@@ -1,0 +1,221 @@
+import * as dicomParserNs from 'dicom-parser';
+import type { DataSet } from 'dicom-parser';
+
+// O pacote é UMD/CommonJS: consoante o bundler, as funções estão no namespace ou em .default
+const dicomParser: typeof dicomParserNs = ((dicomParserNs as any).default ?? dicomParserNs) as typeof dicomParserNs;
+import type { Modality, Vec3, Volume } from './volume';
+
+export interface DicomSlice {
+  seriesUID: string;
+  seriesDescription: string;
+  modality: string;
+  rows: number;
+  cols: number;
+  /** [espaçamento entre linhas, espaçamento entre colunas] (mm). */
+  pixelSpacing: [number, number];
+  ipp: Vec3;
+  /** Direção de i crescente (ao longo de uma linha) e de j crescente (ao longo de uma coluna). */
+  rowDir: Vec3;
+  colDir: Vec3;
+  instanceNumber: number;
+  pixels: Float32Array; // já com rescale slope/intercept
+}
+
+export interface SeriesSummary {
+  uid: string;
+  description: string;
+  modality: string;
+  count: number;
+}
+
+const UNCOMPRESSED = new Set(['1.2.840.10008.1.2', '1.2.840.10008.1.2.1', '1.2.840.10008.1.2.2']);
+
+function numbers(ds: DataSet, tag: string, n: number): number[] | null {
+  const s = ds.string(tag);
+  if (!s) return null;
+  const parts = s.split('\\').map(Number);
+  if (parts.length < n || parts.some((x) => !Number.isFinite(x))) return null;
+  return parts;
+}
+
+/** Lê um ficheiro DICOM; devolve null se não for uma imagem utilizável. Lança erro se comprimido. */
+export function parseDicomSlice(buf: ArrayBuffer): DicomSlice | null {
+  const bytes = new Uint8Array(buf);
+  let ds: DataSet;
+  try {
+    ds = dicomParser.parseDicom(bytes);
+  } catch {
+    return null;
+  }
+  const pixEl = ds.elements.x7fe00010;
+  if (!pixEl) return null;
+  const ts = ds.string('x00020010') ?? '1.2.840.10008.1.2';
+  if (!UNCOMPRESSED.has(ts)) {
+    throw new Error(
+      `Sintaxe de transferência comprimida (${ts}) não suportada nesta versão. ` +
+        'Converta para DICOM não comprimido (ex.: "gdcmconv --raw" ou "dcmdjpeg").',
+    );
+  }
+  const littleEndian = ts !== '1.2.840.10008.1.2.2';
+  const rows = ds.uint16('x00280010') ?? 0;
+  const cols = ds.uint16('x00280011') ?? 0;
+  const spp = ds.uint16('x00280002') ?? 1;
+  if (!rows || !cols || spp !== 1) return null;
+  const ipp = numbers(ds, 'x00200032', 3);
+  const iop = numbers(ds, 'x00200037', 6);
+  const ps = numbers(ds, 'x00280030', 2) ?? numbers(ds, 'x00181164', 2) ?? [1, 1];
+  if (!ipp || !iop) return null;
+  const bits = ds.uint16('x00280100') ?? 16;
+  const signed = (ds.uint16('x00280103') ?? 0) === 1;
+  const slope = ds.floatString('x00281053') ?? 1;
+  const intercept = ds.floatString('x00281052') ?? 0;
+
+  const n = rows * cols;
+  const pixels = new Float32Array(n);
+  const view = new DataView(bytes.buffer, bytes.byteOffset + pixEl.dataOffset, Math.min(pixEl.length, bytes.length - pixEl.dataOffset));
+  if (bits === 16) {
+    if (view.byteLength < n * 2) return null;
+    for (let i = 0; i < n; i++) pixels[i] = (signed ? view.getInt16(i * 2, littleEndian) : view.getUint16(i * 2, littleEndian)) * slope + intercept;
+  } else if (bits === 8) {
+    if (view.byteLength < n) return null;
+    for (let i = 0; i < n; i++) pixels[i] = (signed ? view.getInt8(i) : view.getUint8(i)) * slope + intercept;
+  } else if (bits === 32) {
+    if (view.byteLength < n * 4) return null;
+    for (let i = 0; i < n; i++) pixels[i] = (signed ? view.getInt32(i * 4, littleEndian) : view.getUint32(i * 4, littleEndian)) * slope + intercept;
+  } else {
+    return null;
+  }
+
+  return {
+    seriesUID: ds.string('x0020000e') ?? 'desconhecida',
+    seriesDescription: ds.string('x0008103e') ?? '',
+    modality: ds.string('x00080060') ?? 'OT',
+    rows,
+    cols,
+    pixelSpacing: [ps[0], ps[1]],
+    ipp: [ipp[0], ipp[1], ipp[2]],
+    rowDir: [iop[0], iop[1], iop[2]],
+    colDir: [iop[3], iop[4], iop[5]],
+    instanceNumber: ds.intString('x00200013') ?? 0,
+    pixels,
+  };
+}
+
+export function summarizeSeries(slices: DicomSlice[]): SeriesSummary[] {
+  const map = new Map<string, SeriesSummary>();
+  for (const s of slices) {
+    const e = map.get(s.seriesUID);
+    if (e) e.count++;
+    else map.set(s.seriesUID, { uid: s.seriesUID, description: s.seriesDescription, modality: s.modality, count: 1 });
+  }
+  return [...map.values()].sort((a, b) => b.count - a.count);
+}
+
+const dot = (a: Vec3, b: Vec3) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+const cross = (a: Vec3, b: Vec3): Vec3 => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
+
+/**
+ * Constrói um volume isotrópico alinhado com LPS a partir de uma série.
+ * Cada corte é amostrado com a sua própria origem (suporta gantry tilt).
+ * maxVoxels limita a resolução de trabalho.
+ */
+export function buildVolumeFromSlices(input: DicomSlice[], maxVoxels = 16e6, progress: (m: string) => void = () => {}): Volume {
+  if (input.length < 2) throw new Error('São necessários pelo menos 2 cortes na série.');
+  const ref = input[0];
+  const normal = cross(ref.rowDir, ref.colDir);
+  const sorted = input
+    .filter((s) => s.rows === ref.rows && s.cols === ref.cols)
+    .map((s) => ({ s, d: dot(s.ipp, normal) }))
+    .sort((a, b) => a.d - b.d);
+  // remove posições duplicadas (ex.: múltiplos ecos)
+  const slices: { s: DicomSlice; d: number }[] = [];
+  for (const e of sorted) if (!slices.length || Math.abs(e.d - slices[slices.length - 1].d) > 1e-3) slices.push(e);
+  if (slices.length < 2) throw new Error('A série não tem cortes em posições distintas.');
+
+  const { rows, cols } = ref;
+  const [psRow, psCol] = ref.pixelSpacing;
+  // cantos no mundo
+  const corners: Vec3[] = [];
+  for (const e of [slices[0], slices[slices.length - 1]])
+    for (const r of [0, rows - 1])
+      for (const c of [0, cols - 1]) {
+        const s = e.s;
+        corners.push([
+          s.ipp[0] + s.rowDir[0] * c * psCol + s.colDir[0] * r * psRow,
+          s.ipp[1] + s.rowDir[1] * c * psCol + s.colDir[1] * r * psRow,
+          s.ipp[2] + s.rowDir[2] * c * psCol + s.colDir[2] * r * psRow,
+        ]);
+      }
+  const lo: Vec3 = [Infinity, Infinity, Infinity], hi: Vec3 = [-Infinity, -Infinity, -Infinity];
+  for (const p of corners)
+    for (let a = 0; a < 3; a++) {
+      lo[a] = Math.min(lo[a], p[a]);
+      hi[a] = Math.max(hi[a], p[a]);
+    }
+  const ext = [hi[0] - lo[0], hi[1] - lo[1], hi[2] - lo[2]];
+  const native = Math.min(psRow, psCol);
+  const physVol = Math.max(1, ext[0]) * Math.max(1, ext[1]) * Math.max(1, ext[2]);
+  const s = Math.max(native, Math.cbrt(physVol / maxVoxels));
+  const dims: [number, number, number] = [
+    Math.max(2, Math.floor(ext[0] / s) + 1),
+    Math.max(2, Math.floor(ext[1] / s) + 1),
+    Math.max(2, Math.floor(ext[2] / s) + 1),
+  ];
+  const modality: Modality = ref.modality === 'CT' ? 'CT' : ref.modality === 'MR' ? 'MR' : 'OT';
+  const fill = modality === 'CT' ? -1024 : 0;
+  const data = new Float32Array(dims[0] * dims[1] * dims[2]);
+  const pos = slices.map((e) => e.d);
+  const nS = slices.length;
+
+  const sample = (sl: DicomSlice, px: number, py: number, pz: number): number => {
+    const dx = px - sl.ipp[0], dy = py - sl.ipp[1], dz = pz - sl.ipp[2];
+    const c = (dx * sl.rowDir[0] + dy * sl.rowDir[1] + dz * sl.rowDir[2]) / psCol;
+    const r = (dx * sl.colDir[0] + dy * sl.colDir[1] + dz * sl.colDir[2]) / psRow;
+    if (c < -0.5 || r < -0.5 || c > cols - 0.5 || r > rows - 0.5) return fill;
+    const c0 = Math.max(0, Math.min(cols - 2, Math.floor(c)));
+    const r0 = Math.max(0, Math.min(rows - 2, Math.floor(r)));
+    const fc = Math.max(0, Math.min(1, c - c0)), fr = Math.max(0, Math.min(1, r - r0));
+    const px0 = sl.pixels;
+    const i00 = r0 * cols + c0;
+    const a = px0[i00] * (1 - fc) + px0[i00 + 1] * fc;
+    const b = px0[i00 + cols] * (1 - fc) + px0[i00 + cols + 1] * fc;
+    return a * (1 - fr) + b * fr;
+  };
+
+  let p = 0;
+  for (let k = 0; k < dims[2]; k++) {
+    if (k % 20 === 0) progress(`A reconstruir volume… ${Math.round((100 * k) / dims[2])}%`);
+    const z = lo[2] + k * s;
+    for (let j = 0; j < dims[1]; j++) {
+      const y = lo[1] + j * s;
+      for (let i = 0; i < dims[0]; i++, p++) {
+        const x = lo[0] + i * s;
+        const d = x * normal[0] + y * normal[1] + z * normal[2];
+        if (d < pos[0] - 1e-6 || d > pos[nS - 1] + 1e-6) {
+          data[p] = fill;
+          continue;
+        }
+        // pesquisa binária do corte
+        let a = 0, b = nS - 1;
+        while (b - a > 1) {
+          const m = (a + b) >> 1;
+          if (pos[m] <= d) a = m;
+          else b = m;
+        }
+        const span = pos[b] - pos[a];
+        const f = span > 0 ? Math.max(0, Math.min(1, (d - pos[a]) / span)) : 0;
+        const va = sample(slices[a].s, x, y, z);
+        data[p] = f < 1e-6 ? va : va * (1 - f) + sample(slices[b].s, x, y, z) * f;
+      }
+    }
+  }
+
+  return {
+    dims,
+    spacing: [s, s, s],
+    origin: lo,
+    data,
+    modality,
+    description: `${ref.modality} – ${ref.seriesDescription || 'série'} (${slices.length} cortes)`,
+  };
+}
