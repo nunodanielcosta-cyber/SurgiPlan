@@ -73,6 +73,10 @@ export const PHANTOM_STRUCTURES: { name: string; critical: boolean }[] = [
   { name: 'Músculo esternocleidomastoideu dta.', critical: false },
   { name: 'Osso hioide', critical: false },
   { name: 'Cartilagem cricoide', critical: false },
+  { name: 'Mandíbula', critical: false },
+  { name: 'Cartilagem tiroide', critical: false },
+  { name: 'Tumor (fantoma)', critical: false },
+  { name: 'Tronco braquiocefálico', critical: true },
 ];
 
 /**
@@ -201,6 +205,14 @@ export function makePhantomWithStructures(spacing = 1.2): { volume: Volume; stru
     [[sx * 50, 10, -8], [sx * 55, -8, -18], [sx * 58, -34, -6]],
     [[sx * 55, -8, -18], [sx * 57, -36, -32]],
   ];
+ // cartilagem tiroide: lâminas anteriores à volta da laringe (z −114 a −88); membrana cricotiroideia −120 a −114
+  const thyroidCart = (x: number, y: number, z: number) =>
+    Math.max(Math.hypot(x / 16, (y + 30) / 14) * 14 - 14, 12 - Math.hypot(x / 16, (y + 30) / 14) * 14, y + 26, Math.abs(z + 101) - 13);
+  // tumor que estreita a via aérea laríngea pela direita
+  const tumorSDF = ellipsoid([-5, -24, -100], [6, 6, 8]);
+  // istmo da tiroide e tronco braquiocefálico alto (sobe até z −148, à frente da traqueia)
+  const isthmus = capsule([-12, -38, -134], [12, -38, -134], 4);
+  const bct = capsule([-2, -40, -200], [-14, -38, -148], 5);
  const cricoid = (x: number, y: number, z: number) => Math.max(Math.hypot(x, y + 26) - 12.5, 9 - Math.hypot(x, y + 26), Math.abs(z + 123) - 3);
   const nodeSDFs = PHANTOM_NODES.map((n) => ellipsoid(n.c, n.r));
   const facialL = ((a, b) => (x: number, y: number, z: number) => Math.min(a(x, y, z), b(x, y, z)))(tube(facialPts(1)[0], 1.6), tube(facialPts(1)[1], 1.4));
@@ -263,6 +275,18 @@ export function makePhantomWithStructures(spacing = 1.2): { volume: Volume; stru
           hu = 170;
           structs[p] = 15;
         }
+        if (thyroidCart(x, y, z) < 0) {
+          hu = 170;
+          structs[p] = 17;
+        }
+        if (isthmus(x, y, z) < 0) {
+          hu = 85;
+          structs[p] = 7;
+        }
+        if (bct(x, y, z) < 0) {
+          hu = 210;
+          structs[p] = 19;
+        }
         for (const nd of nodeSDFs) if (nd(x, y, z) < 0) hu = 48 + (hash3(k, j, i) - 0.5) * 6;
         if (facialL(x, y, z) < 0) structs[p] = 10;
         if (facialR(x, y, z) < 0) structs[p] = 11;
@@ -282,7 +306,10 @@ export function makePhantomWithStructures(spacing = 1.2): { volume: Volume; stru
           hu = dm > -3 ? 1150 : 450;
         }
         const dMand = Math.min(mandBody(x, y, z), ramusL(x, y, z), ramusR(x, y, z), condL(x, y, z), condR(x, y, z));
-        if (dMand < 0) hu = mandMarrow(x, y, z) < 0 ? 380 : 1300;
+        if (dMand < 0) {
+          hu = mandMarrow(x, y, z) < 0 ? 380 : 1300;
+          structs[p] = 16;
+        }
         if (hyoid(x, y, z) < 0) {
           hu = 900;
           structs[p] = 14;
@@ -296,6 +323,10 @@ export function makePhantomWithStructures(spacing = 1.2): { volume: Volume; stru
           maxSinusL(x, y, z) < 0 || maxSinusR(x, y, z) < 0 || frontalSinus(x, y, z) < 0 ||
           nasalCav(x, y, z) < 0 || airway(x, y, z) < 0 || oral(x, y, z) < 0
         ) hu = -990;
+        if (tumorSDF(x, y, z) < 0) {
+          hu = 62;
+          structs[p] = 18;
+        }
 
         data[p] = hu + noise;
       }

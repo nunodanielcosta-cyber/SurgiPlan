@@ -152,3 +152,14 @@ figcaption { color: var(--muted); font-size: 12px; margin-bottom: 4px; display: 
 #ln-list .c .s { color: var(--warn); }
 #ln-list .c.ok { color: var(--ok); }
 #ln-list button { font-size: 11px; padding: 1px 6px; }
+
+.alert.ok { color: var(--ok); font-size: 12px; }
+#aw-report .tbl td:first-child { color: var(--muted); width: 42%; }
+.awsvg { width: 100%; height: auto; margin-top: 6px; }
+.awsvg .ax { stroke: var(--line); }
+.awsvg .area { fill: none; stroke: var(--accent); stroke-width: 1.6; }
+.awsvg .ref { stroke: var(--muted); stroke-dasharray: 3 3; }
+.awsvg .lm { stroke: #8b949e55; stroke-dasharray: 2 3; }
+.awsvg .lmt { fill: var(--muted); font-size: 9px; text-anchor: end; }
+.awsvg .lab { fill: var(--muted); font-size: 9px; }
+.awsvg .min { fill: #ff6b6b; }

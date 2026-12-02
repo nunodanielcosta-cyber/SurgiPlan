@@ -17,6 +17,7 @@ import { AiTool } from './ui/aiTool';
 import { MandibleTool } from './ui/mandibleTool';
 import { voxelizeSegments } from './core/mandible';
 import { detectNodes, type NodeCandidate } from './core/lymph';
+import { AirwayTool } from './ui/airwayTool';
 import { labelAt as aiLabelAt, type ModelGrid } from './ai/preprocess';
 import type { ModelManifest } from './ai/manifest';
 import { packPlan, rleDecode, rleEncode, unpackPlan, volumeChecksum } from './core/planFile';
@@ -379,6 +380,24 @@ const mandibleTool = new MandibleTool({
   mandibleMask: () => structMaskByName(/^mandíbula$/i),
 });
 
+const airwayTool = new AirwayTool({
+  volume: () => state.volume,
+  labels: () => state.labels,
+  structs: () => state.structs,
+  names: () => new Map(state.structDefs.map((d) => [d.id, d.name])),
+  midX: () => state.midX,
+  toast: (m, ok) => toast(m, ok),
+  log: (html) => {
+    state.notes.push(html);
+    renderLog();
+  },
+  redraw: () => drawOverlay(),
+  goTo: (p) => {
+    const v = state.volume!;
+    setCursor([0, 1, 2].map((a) => Math.round((p[a] - v.origin[a]) / v.spacing[a])) as Vec3);
+  },
+});
+
 const fibulaTool = new FibulaTool({
   viewer,
   toast: (m, ok) => toast(m, ok),
@@ -543,6 +562,8 @@ async function runSegmentation() {
     ($('ln-z1') as HTMLInputElement).value = ($('ai-z1') as HTMLInputElement).value;
     lnCandidates = [];
     renderLymph();
+    airwayTool.report = null;
+    $('aw-report').innerHTML = '';
   } catch (e) {
     toast(`Erro na segmentação: ${(e as Error).message}`);
   }
@@ -848,6 +869,8 @@ async function savePlan() {
       flap: flapTool.center ? { center: flapTool.center, simulated: flapTool.simulated } : null,
       fibula: fibulaTool.points.length ? { points: fibulaTool.points, planned: !!fibulaTool.plan } : null,
       mandible: mandibleTool.serialize(),
+      airwayOutcome: airwayTool.outcome(),
+      airwayAnalysed: !!airwayTool.report,
     };
     const blocks: Record<string, Uint8Array | Int32Array | Int16Array | Float32Array> = { labels: rleEncode(state.labels) };
     if (state.structs) blocks.structs = rleEncode(state.structs);
@@ -938,6 +961,9 @@ async function openPlan(file: File) {
       if (meta.flap.simulated) flapTool.simulate();
     }
     if (meta.mandible) await mandibleTool.restore(meta.mandible);
+    airwayTool.setOutcome(meta.airwayOutcome);
+    airwayTool.report = null;
+    if (meta.airwayAnalysed) airwayTool.run();
     // as ferramentas recalculadas acima registam notas: repõe as notas guardadas
     state.notes = meta.notes ?? [];
     renderLog();
@@ -1236,6 +1262,11 @@ function drawOverlay() {
     const path = densePath(closed);
     viewer.addPolyline(path.map((p) => p.p), state.mode === 'region' ? 0x4fe3ff : 0xff4fd8, false, path.map((p) => p.n));
     viewer.addPoints(state.points.map((p) => p.p), state.mode === 'region' ? 0x4fe3ff : 0xff4fd8);
+  }
+  // via aérea: membrana cricotiroideia e local de traqueotomia
+  for (const m of airwayTool.markers()) {
+    viewer.addPoints([m.p], m.color, 2);
+    viewer.addLabel([m.p[0], m.p[1] - 12, m.p[2]], m.label, `#${m.color.toString(16).padStart(6, '0')}`);
   }
   // mandíbula: pontos e planos de osteotomia
   if (mandibleTool.points.length) {

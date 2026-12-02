@@ -145,7 +145,18 @@ export function defaultColor(name: string, idx: number): string {
   if (n.includes('veia') || n.includes('jugular') || n.includes('vein')) return '#1e63c8';
   if (n.includes('nervo') || n.includes('medula') || n.includes('plexo')) return '#ffeb3b';
   if (n.includes('tumor')) return '#9c27b0';
+  if (n.includes('adenopatia')) return '#c026d3';
   if (n.includes('glând')) return '#ff9800';
+  if (n.includes('tronco braquiocef') || n.includes('aorta') || n.includes('subclávia')) return '#e53935';
+  if (n.includes('canal alveolar') || n.includes('canal incisivo') || n.includes('canal lingual')) return '#ffeb3b';
+  // músculos: tons de vermelho-acastanhado (as artérias ficam com o vermelho puro)
+  if (/músculo|platisma|constritor|língua|escaleno|pré-vertebra|paravertebra/.test(n)) return ['#b5654f', '#9e5a48', '#c47a62', '#8f4f3f'][idx % 4];
+  // osso, cartilagem e dentes
+  if (/osso|cartilagem|mandíbula|vértebra|clavícula|crânio|dente|arcada|apófise|implante|coroa|ponte/.test(n)) return ['#e9dcc0', '#d9c9a3', '#f2e8d2'][idx % 3];
+  // vias aéreas, cavidades e seios
+  if (/faringe|fossa|seio|via aérea|traqueia|canal auditivo|palato/.test(n)) return '#7dd3fc';
+  if (/esófago/.test(n)) return '#f4a6a6';
+  if (/olho|globo|cristalino/.test(n)) return '#e0f2fe';
   return PALETTE[idx % PALETTE.length];
 }
 

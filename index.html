@@ -123,6 +123,30 @@
         </section>
 
         <section>
+          <h2>Via aérea e traqueotomia</h2>
+          <p class="muted small">Medidas da TAC para a anestesia e o planeamento de traqueotomia/cricotirotomia: área mínima e estreitamento, subglote, membrana cricotiroideia, profundidade pele–traqueia, istmo da tiroide, tronco braquiocefálico alto, distância tumor–via aérea. Use a IA antes (ossos e vasos, craniofacial, grandes vasos, clavículas) para obter os marcos.</p>
+          <button class="btn primary wide" id="aw-run">Analisar via aérea</button>
+          <div id="aw-report"></div>
+          <details class="ai">
+            <summary>Registo de desfecho (para um futuro modelo preditivo)</summary>
+            <p class="muted small">Guardado só neste navegador, sem identificadores do doente (id aleatório e mês). Exporte o CSV para análise; com casos suficientes do serviço é possível treinar e validar um preditor local.</p>
+            <div class="grid2">
+              <label>Cormack-Lehane <select id="aw-cormack"><option value=""></option><option>1</option><option>2a</option><option>2b</option><option>3</option><option>4</option></select></label>
+              <label>Intubação difícil <select id="aw-difficult"><option value=""></option><option>não</option><option>sim</option></select></label>
+              <label>Técnica <select id="aw-technique"><option value=""></option><option>laringoscopia direta</option><option>videolaringoscópio</option><option>fibroscopia acordado</option><option>traqueotomia acordado</option><option>cricotirotomia</option></select></label>
+              <label>Tentativas <input type="number" id="aw-attempts" min="1" step="1" /></label>
+              <label>Traqueotomia <select id="aw-tracheostomy"><option value=""></option><option>não</option><option>eletiva</option><option>urgente</option></select></label>
+              <label>Notas <input type="text" id="aw-notes" /></label>
+            </div>
+            <div class="row">
+              <button class="btn" id="aw-save">Guardar no registo</button>
+              <button class="btn" id="aw-csv">Exportar CSV</button>
+              <span class="muted small" id="aw-count"></span>
+            </div>
+          </details>
+        </section>
+
+        <section>
           <h2>5 · Planos de corte</h2>
           <div id="clips"></div>
         </section>
