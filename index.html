@@ -147,6 +147,36 @@
         </section>
 
         <section>
+          <h2>Tumor e oncologia</h2>
+          <p class="muted small">Contorne o tumor nas vistas 2D com o pincel (ou use o crescimento de região), defina a margem e simule a ressecção em bloco. Mede a relação com a mandíbula e cria o mapa de níveis do esvaziamento e os trajetos estimados dos nervos.</p>
+          <div class="grid2">
+            <label>Pintar em <select id="on-target"><option value="0">nova estrutura…</option></select></label>
+            <label>Nome (nova) <input type="text" id="on-newname" value="Tumor" /></label>
+            <label>Raio do pincel (mm) <input type="number" id="on-radius" value="3" min="1" max="15" step="0.5" /></label>
+            <label class="chk"><input type="checkbox" id="on-erase" /> apagar</label>
+          </div>
+          <div class="row"><button class="btn" id="on-brush">Pincel</button></div>
+          <div class="grid2">
+            <label>Tumor <select id="on-tumor"></select></label>
+            <label>Margem (mm) <input type="number" id="on-margin" value="10" min="0" max="30" step="1" /></label>
+            <label class="chk"><input type="checkbox" id="on-incl-bone" /> incluir osso</label>
+            <label class="chk"><input type="checkbox" id="on-incl-skin" /> incluir pele</label>
+            <label class="chk"><input type="checkbox" id="on-protect" checked /> preservar críticas</label>
+          </div>
+          <div class="row">
+            <button class="btn" id="on-margin-show">Mostrar margem</button>
+            <button class="btn primary" id="on-resect">Ressecar tumor + margem</button>
+            <button class="btn" id="on-bone">Tumor × mandíbula</button>
+          </div>
+          <div class="row">
+            <label class="small">Esvaziamento <select id="on-side"><option value="ambos">bilateral</option><option value="dta.">direito</option><option value="esq.">esquerdo</option></select></label>
+            <button class="btn" id="on-levels">Níveis I–VI</button>
+            <button class="btn" id="on-nerves">Nervos (XI, marginal)</button>
+          </div>
+          <div id="on-report" class="small"></div>
+        </section>
+
+        <section>
           <h2>5 · Planos de corte</h2>
           <div id="clips"></div>
         </section>

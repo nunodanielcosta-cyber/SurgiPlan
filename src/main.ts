@@ -18,6 +18,7 @@ import { MandibleTool } from './ui/mandibleTool';
 import { voxelizeSegments } from './core/mandible';
 import { detectNodes, type NodeCandidate } from './core/lymph';
 import { AirwayTool } from './ui/airwayTool';
+import { OncologyTool } from './ui/oncologyTool';
 import { labelAt as aiLabelAt, type ModelGrid } from './ai/preprocess';
 import type { ModelManifest } from './ai/manifest';
 import { packPlan, rleDecode, rleEncode, unpackPlan, volumeChecksum } from './core/planFile';
@@ -80,7 +81,7 @@ function call<T extends WorkerResponse['type']>(
 }
 
 // ---------------------------------------------------------------- estado
-type Mode = 'navigate' | 'incision' | 'region' | 'measure' | 'grow' | 'flap' | 'fibula' | 'mandible';
+type Mode = 'navigate' | 'incision' | 'region' | 'measure' | 'grow' | 'flap' | 'fibula' | 'mandible' | 'brush';
 interface HistoryEntry {
   diff: Diff;
   text: string;
@@ -398,6 +399,56 @@ const airwayTool = new AirwayTool({
   },
 });
 
+/** Cria (ou substitui, se overwrite e o nome já existir) uma estrutura com estes voxels. */
+async function addStructure(
+  name: string,
+  voxels: Iterable<number>,
+  o: { color?: string; critical?: boolean; opacity?: number; source?: string; overwrite?: boolean } = {},
+): Promise<number | null> {
+  if (!state.structs) return null;
+  let def = o.overwrite ? state.structDefs.find((d) => d.name === name) : undefined;
+  if (def) {
+    for (let i = 0; i < state.structs.length; i++) if (state.structs[i] === def.id) state.structs[i] = 0;
+  } else {
+    if (state.structDefs.length >= MAX_STRUCTURES) {
+      toast('Número máximo de estruturas atingido.');
+      return null;
+    }
+    def = { id: nextStructId(), name, color: o.color ?? defaultColor(name, state.structDefs.length + 1), visible: true, opacity: o.opacity ?? 1, critical: !!o.critical, marginMm: 5, source: o.source ?? 'manual' };
+    state.structDefs.push(def);
+  }
+  for (const i of voxels) if (!state.structs[i]) state.structs[i] = def.id;
+  renderStructures();
+  renderSlices();
+  await remeshStructs([def.id]);
+  if (def.critical) await updateCritical();
+  return def.id;
+}
+
+const oncologyTool = new OncologyTool({
+  viewer,
+  volume: () => state.volume,
+  ctx: () => editCtx(),
+  structs: () => state.structs,
+  defs: () => state.structDefs,
+  midX: () => state.midX,
+  addStructure,
+  removeStructure,
+  refreshStructure: (id) => {
+    renderStructures();
+    remeshStructs([id]);
+  },
+  commit: (d, t) => commitDiff(d, t),
+  protectMask: () => state.protect,
+  toast: (m, ok) => toast(m, ok),
+  log: (html) => {
+    state.notes.push(html);
+    renderLog();
+  },
+  busy: (on, msg) => setBusy(on ? 1 : -1, msg),
+  setBrushMode: () => setMode('brush'),
+});
+
 const fibulaTool = new FibulaTool({
   viewer,
   toast: (m, ok) => toast(m, ok),
@@ -472,6 +523,7 @@ async function setVolume(vol: Volume, structs?: Uint8Array) {
     : [];
   state.crit = null;
   state.protect = null;
+  viewer.clearCustom('onc-');
   state.seed = null;
   renderStructures();
   state.labels = null;
@@ -710,6 +762,7 @@ function renderStructures() {
     el.appendChild(row);
   }
   viewer.setPalette(state.structDefs.map(structMeshDef));
+  oncologyTool.refreshLists();
 }
 
 function nextStructId(reserved: Set<number> = new Set()): number {
@@ -755,6 +808,11 @@ async function importNifti(files: File[]) {
 
 /** Clique numa vista 2D: no modo "crescimento" define a semente; senão move o cursor. */
 function slicePick(ijk: Vec3) {
+  if (state.mode === 'brush') {
+    oncologyTool.paint(ijk.map((x) => Math.round(x)) as Vec3);
+    renderSlices();
+    return;
+  }
   if (state.mode === 'grow') {
     state.seed = ijk.map((x) => Math.round(x)) as Vec3;
     const st = seedStats(state.volume!, state.seed);
@@ -1188,7 +1246,8 @@ function setMode(m: Mode) {
   document.querySelectorAll<HTMLButtonElement>('.mode').forEach((b) => b.classList.toggle('active', b.dataset.mode === m));
   document.querySelectorAll<HTMLElement>('.tool').forEach((t) => t.classList.toggle('hidden', t.dataset.tool !== m));
   $('viewport').classList.toggle('picking', m !== 'navigate' && m !== 'grow');
-  $('slices').classList.toggle('seeding', m === 'grow');
+  $('slices').classList.toggle('seeding', m === 'grow' || m === 'brush');
+  if (m !== 'brush') oncologyTool.stopBrush();
   updateToolUI();
   drawOverlay();
 }
@@ -1220,6 +1279,7 @@ function updateToolUI() {
   }
   if (state.mode === 'region') info = n ? `${n} pontos · área ≈ ${fmt(contourArea(state.points) / 100, 2)} cm²` : 'Clique na superfície para contornar a região.';
   if (state.mode === 'measure') info = n === 1 ? 'Clique no segundo ponto.' : state.measurements.length ? `Última medição: ${fmt(length(sub(state.measurements.at(-1)!.b, state.measurements.at(-1)!.a)))} mm` : '';
+  if (state.mode === 'brush') info = 'Pincel: clique/arraste nas vistas 2D para contornar o tumor (ou outra estrutura). Navegar = terminar.';
   if (state.mode === 'navigate') info = 'Arraste para rodar, roda do rato para zoom, botão direito para deslocar. Clique na superfície para posicionar os cortes 2D.';
   if (state.mode === 'mandible') {
     const k = mandibleTool.points.length;
@@ -1634,7 +1694,7 @@ renderLog();
 setMode('navigate');
 
 // API mínima para testes automáticos
-(window as any).surgiplan = { aiTool, state, viewer, loadPhantom, applyTool, setMode, undo, raymarch, editCtx, slicePick, flapTool, fibulaTool };
+(window as any).surgiplan = { aiTool, state, viewer, loadPhantom, applyTool, setMode, undo, raymarch, editCtx, slicePick, flapTool, fibulaTool, oncologyTool, addStructure };
 
 // arranque automático com o fantoma (?demo)
 if (new URLSearchParams(location.search).has('demo')) loadPhantom().catch((e) => toast(e.message));

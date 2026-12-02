@@ -46,7 +46,7 @@ select, input[type='number'] { background: var(--panel-2); border: 1px solid var
 input[type='number'] { width: 100%; }
 select { flex: 1; }
 
-.grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 6px 8px; }
+.grid2 { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 6px 8px; }
 .grid2 label { display: flex; flex-direction: column; gap: 2px; color: var(--muted); font-size: 12px; }
 .grid2 label.chk { flex-direction: row; align-items: center; gap: 6px; color: var(--text); }
 
@@ -163,3 +163,5 @@ figcaption { color: var(--muted); font-size: 12px; margin-bottom: 4px; display: 
 .awsvg .lmt { fill: var(--muted); font-size: 9px; text-anchor: end; }
 .awsvg .lab { fill: var(--muted); font-size: 9px; }
 .awsvg .min { fill: #ff6b6b; }
+.grid2 input[type='text'] { width: 100%; min-width: 0; background: var(--panel-2); border: 1px solid var(--line); border-radius: 5px; padding: 4px 6px; color: var(--text); }
+.grid2 select { width: 100%; }
