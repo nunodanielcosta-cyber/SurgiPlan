@@ -165,3 +165,9 @@ figcaption { color: var(--muted); font-size: 12px; margin-bottom: 4px; display: 
 .awsvg .min { fill: #ff6b6b; }
 .grid2 input[type='text'] { width: 100%; min-width: 0; background: var(--panel-2); border: 1px solid var(--line); border-radius: 5px; padding: 4px 6px; color: var(--text); }
 .grid2 select { width: 100%; }
+h3.sub { font-size: 12px; font-weight: 600; margin: 12px 0 6px; color: var(--text); }
+#rc-report .ok, #rc-reach-info .ok { color: var(--ok); }
+#rc-report .warn, #rc-reach-info .warn { color: var(--warn); }
+ol.sug { margin: 4px 0 8px; padding-left: 18px; }
+ol.sug li { margin: 2px 0; }
+#rc-flap-info { margin: 6px 0; line-height: 1.4; }

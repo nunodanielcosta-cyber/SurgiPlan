@@ -177,6 +177,44 @@
         </section>
 
         <section>
+          <h2>Reconstrução</h2>
+          <p class="muted small">Analisa o defeito das ressecções simuladas, sugere a reconstrução, mede a distância aos vasos recetores e avalia o arco de rotação dos retalhos pediculados (geodésica sobre a pele a partir do pivô).</p>
+          <div class="row">
+            <select id="rc-source"><option value="all">todas as ressecções</option><option value="last">última alteração</option></select>
+            <button class="btn primary" id="rc-analyse">Analisar defeito</button>
+          </div>
+          <div id="rc-report" class="small"></div>
+          <h3 class="sub">Retalho pediculado</h3>
+          <div class="grid2">
+            <label>Retalho <select id="rc-flap"></select></label>
+            <label>Lado <select id="rc-side"><option value="dta.">direito</option><option value="esq.">esquerdo</option></select></label>
+            <label>Pedículo até à ilha (mm) <input type="number" id="rc-pedicle" min="0" step="5" /></label>
+            <label>Ilha máx. L (mm) <input type="number" id="rc-pl" min="10" step="5" /></label>
+            <label>Ilha máx. larg. (mm) <input type="number" id="rc-pw" min="10" step="5" /></label>
+          </div>
+          <div id="rc-flap-info" class="small muted"></div>
+          <div class="row">
+            <button class="btn" id="rc-pivot-auto">Pivô automático</button>
+            <button class="btn" id="rc-pivot-click">Clicar pivô</button>
+            <button class="btn primary" id="rc-reach">Arco de rotação</button>
+          </div>
+          <div id="rc-pivot-info" class="small muted"></div>
+          <div id="rc-reach-info" class="small"></div>
+          <details class="ai">
+            <summary>Retalhos livres (valores de referência editáveis)</summary>
+            <div id="rc-free" class="small"></div>
+          </details>
+          <div class="row">
+            <select id="rc-apply-kind">
+              <option value="pediculado">retalho pediculado escolhido</option>
+              <option>Antebraço radial</option><option>ALT</option><option>Fíbula</option><option>Escápula</option><option>Crista ilíaca (DCIA)</option><option>Grande dorsal</option><option>Reto abdominal</option>
+            </select>
+            <label class="small"><input type="checkbox" id="rc-paddle" checked /> ilha cutânea</label>
+            <button class="btn" id="rc-apply">Preencher defeito</button>
+          </div>
+        </section>
+
+        <section>
           <h2>5 · Planos de corte</h2>
           <div id="clips"></div>
         </section>

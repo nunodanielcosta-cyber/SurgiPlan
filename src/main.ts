@@ -19,6 +19,7 @@ import { voxelizeSegments } from './core/mandible';
 import { detectNodes, type NodeCandidate } from './core/lymph';
 import { AirwayTool } from './ui/airwayTool';
 import { OncologyTool } from './ui/oncologyTool';
+import { ReconTool } from './ui/reconTool';
 import { labelAt as aiLabelAt, type ModelGrid } from './ai/preprocess';
 import type { ModelManifest } from './ai/manifest';
 import { packPlan, rleDecode, rleEncode, unpackPlan, volumeChecksum } from './core/planFile';
@@ -81,7 +82,7 @@ function call<T extends WorkerResponse['type']>(
 }
 
 // ---------------------------------------------------------------- estado
-type Mode = 'navigate' | 'incision' | 'region' | 'measure' | 'grow' | 'flap' | 'fibula' | 'mandible' | 'brush';
+type Mode = 'navigate' | 'incision' | 'region' | 'measure' | 'grow' | 'flap' | 'fibula' | 'mandible' | 'brush' | 'pivot';
 interface HistoryEntry {
   diff: Diff;
   text: string;
@@ -449,6 +450,25 @@ const oncologyTool = new OncologyTool({
   setBrushMode: () => setMode('brush'),
 });
 
+const reconTool = new ReconTool({
+  viewer,
+  volume: () => state.volume,
+  ctx: () => editCtx(),
+  structs: () => state.structs,
+  defs: () => state.structDefs,
+  midX: () => state.midX,
+  activeDiffs: () => state.history.filter((h) => !h.undone),
+  commit: (d, t) => commitDiff(d, t),
+  toast: (m, ok) => toast(m, ok),
+  log: (html) => {
+    state.notes.push(html);
+    renderLog();
+  },
+  busy: (on, msg) => setBusy(on ? 1 : -1, msg),
+  redraw: () => drawOverlay(),
+  pickPivot: () => setMode('pivot'),
+});
+
 const fibulaTool = new FibulaTool({
   viewer,
   toast: (m, ok) => toast(m, ok),
@@ -524,6 +544,7 @@ async function setVolume(vol: Volume, structs?: Uint8Array) {
   state.crit = null;
   state.protect = null;
   viewer.clearCustom('onc-');
+  reconTool.clear();
   state.seed = null;
   renderStructures();
   state.labels = null;
@@ -1279,6 +1300,7 @@ function updateToolUI() {
   }
   if (state.mode === 'region') info = n ? `${n} pontos · área ≈ ${fmt(contourArea(state.points) / 100, 2)} cm²` : 'Clique na superfície para contornar a região.';
   if (state.mode === 'measure') info = n === 1 ? 'Clique no segundo ponto.' : state.measurements.length ? `Última medição: ${fmt(length(sub(state.measurements.at(-1)!.b, state.measurements.at(-1)!.a)))} mm` : '';
+  if (state.mode === 'pivot') info = 'Clique na pele no local do pivô do retalho.';
   if (state.mode === 'brush') info = 'Pincel: clique/arraste nas vistas 2D para contornar o tumor (ou outra estrutura). Navegar = terminar.';
   if (state.mode === 'navigate') info = 'Arraste para rodar, roda do rato para zoom, botão direito para deslocar. Clique na superfície para posicionar os cortes 2D.';
   if (state.mode === 'mandible') {
@@ -1324,6 +1346,11 @@ function drawOverlay() {
     viewer.addPoints(state.points.map((p) => p.p), state.mode === 'region' ? 0x4fe3ff : 0xff4fd8);
   }
   // via aérea: membrana cricotiroideia e local de traqueotomia
+  for (const o of reconTool.overlay()) {
+    if (o.pts.length === 1) viewer.addPoints(o.pts, o.color, 2.2);
+    else viewer.addPolyline(o.pts, o.color);
+    if (o.label) viewer.addLabel([o.pts[0][0], o.pts[0][1] - 10, o.pts[0][2]], o.label, `#${o.color.toString(16).padStart(6, '0')}`);
+  }
   for (const m of airwayTool.markers()) {
     viewer.addPoints([m.p], m.color, 2);
     viewer.addLabel([m.p[0], m.p[1] - 12, m.p[2]], m.label, `#${m.color.toString(16).padStart(6, '0')}`);
@@ -1533,6 +1560,11 @@ canvas3d.addEventListener('pointerup', (e) => {
     setCursor(ijk);
     return;
   }
+  if (state.mode === 'pivot') {
+    reconTool.setPivot(hit.p);
+    setMode('navigate');
+    return;
+  }
   if (state.mode === 'mandible') {
     // atravessa os tecidos moles: só o osso (e a reconstrução) contam
     const bh = raymarch(ctx, ray.from, ray.dir, { pickable: new Set([LABEL_BONE, LABEL_RECON]), clipTest });
@@ -1694,7 +1726,7 @@ renderLog();
 setMode('navigate');
 
 // API mínima para testes automáticos
-(window as any).surgiplan = { aiTool, state, viewer, loadPhantom, applyTool, setMode, undo, raymarch, editCtx, slicePick, flapTool, fibulaTool, oncologyTool, addStructure };
+(window as any).surgiplan = { aiTool, state, viewer, loadPhantom, applyTool, setMode, undo, raymarch, editCtx, slicePick, flapTool, fibulaTool, oncologyTool, addStructure, reconTool };
 
 // arranque automático com o fantoma (?demo)
 if (new URLSearchParams(location.search).has('demo')) loadPhantom().catch((e) => toast(e.message));
