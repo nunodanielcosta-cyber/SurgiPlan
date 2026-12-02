@@ -39,7 +39,7 @@ export interface NodeOptions {
 }
 
 /** Marcos anatómicos, a partir das estruturas nomeadas (nomes em português). */
-interface Landmarks {
+export interface Landmarks {
   hyoidZ?: number;
   cricoidBottomZ?: number;
   claviculeTopZ?: number;
@@ -52,7 +52,7 @@ interface Landmarks {
 
 const SIDE = (name: string): 'dta' | 'esq' | null => (/\bdta\.?$/.test(name) ? 'dta' : /\besq\.?$/.test(name) ? 'esq' : null);
 
-function landmarks(vol: Volume, structs: Uint8Array, names: Map<number, string>): Landmarks {
+export function landmarks(vol: Volume, structs: Uint8Array, names: Map<number, string>): Landmarks {
   const L: Landmarks = { scm: {}, subm: {}, carotid: {}, jugular: {} };
   const byId = new Map<number, number[]>();
   for (let i = 0; i < structs.length; i++) {

@@ -50,6 +50,46 @@ export interface SegResult {
 }
 
 
+/**
+ * Exterior definido corte axial a corte axial: inunda, em cada corte, a partir dos bordos desse corte.
+ * Mais robusto do que em 3D quando o campo de visão corta o tórax ou os ombros (o ar "entraria" pelos
+ * pulmões e subiria pela traqueia, que ficaria classificada como exterior).
+ */
+export function floodExterior2D(mask: Uint8Array, dims: Dims): Uint8Array {
+  const [nx, ny, nz] = dims;
+  const sl = nx * ny;
+  const ext = new Uint8Array(nx * ny * nz);
+  const q = new Int32Array(sl);
+  for (let k = 0; k < nz; k++) {
+    const base = k * sl;
+    let t = 0;
+    const seed = (p: number) => {
+      if (!mask[base + p] && !ext[base + p]) {
+        ext[base + p] = 1;
+        q[t++] = p;
+      }
+    };
+    for (let i = 0; i < nx; i++) {
+      seed(i);
+      seed(i + nx * (ny - 1));
+    }
+    for (let j = 0; j < ny; j++) {
+      seed(nx * j);
+      seed(nx - 1 + nx * j);
+    }
+    let h = 0;
+    while (h < t) {
+      const p = q[h++];
+      const i = p % nx, j = (p - i) / nx;
+      if (i > 0) seed(p - 1);
+      if (i < nx - 1) seed(p + 1);
+      if (j > 0) seed(p - nx);
+      if (j < ny - 1) seed(p + nx);
+    }
+  }
+  return ext;
+}
+
 /** Mantém apenas a maior componente conexa (6-conectividade). */
 export function largestComponent(mask: Uint8Array, dims: Dims): Uint8Array {
   const [nx, ny, nz] = dims;
@@ -221,7 +261,12 @@ export function segment(vol: Volume, params: SegParams, progress: Progress = () 
   }
 
   progress('A determinar o exterior…');
-  const ext = floodExterior(closed, dims);
+  // exterior = ar ligado ao bordo em 3D E também em cada corte axial (evita que a traqueia/pulmões
+  // fiquem "exteriores" quando o campo de visão corta o tórax)
+  const ext3 = floodExterior(closed, dims);
+  const ext2 = floodExterior2D(closed, dims);
+  const ext = new Uint8Array(n);
+  for (let i = 0; i < n; i++) ext[i] = ext3[i] & ext2[i];
 
   progress('Mapa de profundidade a partir da pele…');
   const dSkin = chamferDistance(ext, dims, spacing);

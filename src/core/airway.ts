@@ -103,56 +103,121 @@ export function airwayReport(vol: Volume, labels: Uint8Array, structs: Uint8Arra
     if (med.length) L.notchZ = Math.max(...med.map((p) => p[2])); // aproximação da fúrcula esternal
   }
 
-  // ---------------- via aérea principal: componente de ar interno com maior extensão vertical
-  const comp = new Int32Array(labels.length);
-  const queue = new Int32Array(labels.length);
-  let best = 0, bestExt = 0, cid = 0;
-  for (let s = 0; s < labels.length; s++) {
-    if (labels[s] !== LABEL_AIR || comp[s]) continue;
-    cid++;
-    let h = 0, t = 0, kmin = nz, kmax = -1;
-    queue[t++] = s;
-    comp[s] = cid;
-    while (h < t) {
-      const p = queue[h++];
-      const k = Math.floor(p / sl);
-      if (k < kmin) kmin = k;
-      if (k > kmax) kmax = k;
-      for (const q of [p - 1, p + 1, p - nx, p + nx, p - sl, p + sl]) {
-        if (q < 0 || q >= labels.length || comp[q] || labels[q] !== LABEL_AIR) continue;
-        comp[q] = cid;
-        queue[t++] = q;
-      }
-    }
-    if (kmax - kmin > bestExt) {
-      bestExt = kmax - kmin;
-      best = cid;
-    }
-  }
-  if (!best) return { profile: [], zTop: 0, zBottom: 0, landmarks: L, alerts: ['Via aérea não identificada (sem ar interno).'], missing };
-
-  // limite superior da análise: palato mole, ou hioide + 40 mm (orofaringe)
+  // ---------------- via aérea: seguida corte a corte (atravessa uma glote fechada e exclui pulmões/esófago)
   let zTopLimit = Infinity;
   if (softPalate) zTopLimit = Math.min(...[...softPalate].map((id) => pos(id)[2]));
   else if (L.hyoidZ !== undefined) zTopLimit = L.hyoidZ + 40;
-
-  const profile: AreaSample[] = [];
-  for (let k = 0; k < nz; k++) {
-    const z = o[2] + k * sp[2];
-    if (z > zTopLimit) continue;
-    let n = 0, x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity;
+  const larAir = find(structs, names, /via aérea laríngea/i);
+  const isAir = (id: number) => labels[id] === LABEL_AIR;
+  const maxDx = 35;
+  const i0 = Math.max(0, Math.floor((midX - maxDx - o[0]) / sp[0])), i1 = Math.min(nx - 1, Math.ceil((midX + maxDx - o[0]) / sp[0]));
+  const bw = i1 - i0 + 1;
+  type Blob = { ids: number[]; cx: number; cy: number; set: Set<number> };
+  /** componentes 2D de ar perto da linha média num corte */
+  const blobs = (k: number): Blob[] => {
+    const lab = new Int32Array(bw * ny);
+    const out: Blob[] = [];
+    const q: number[] = [];
     for (let j = 0; j < ny; j++)
-      for (let i = 0; i < nx; i++) {
-        if (comp[i + nx * (j + ny * k)] !== best) continue;
-        n++;
-        const x = o[0] + i * sp[0], y = o[1] + j * sp[1];
-        if (x < x0) x0 = x;
-        if (x > x1) x1 = x;
-        if (y < y0) y0 = y;
-        if (y > y1) y1 = y;
+      for (let ii = 0; ii < bw; ii++) {
+        const id = i0 + ii + nx * (j + ny * k);
+        if (lab[ii + bw * j] || !isAir(id)) continue;
+        const b: Blob = { ids: [], cx: 0, cy: 0, set: new Set<number>() };
+        lab[ii + bw * j] = out.length + 1;
+        q.length = 0;
+        q.push(ii + bw * j);
+        while (q.length) {
+          const c = q.pop()!;
+          const ci = c % bw, cj = Math.floor(c / bw);
+          b.ids.push(i0 + ci + nx * (cj + ny * k));
+          b.set.add(c);
+          b.cx += o[0] + (i0 + ci) * sp[0];
+          b.cy += o[1] + cj * sp[1];
+          for (const [di, dj] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+            const a = ci + di, bb = cj + dj;
+            if (a < 0 || bb < 0 || a >= bw || bb >= ny) continue;
+            if (lab[a + bw * bb] || !isAir(i0 + a + nx * (bb + ny * k))) continue;
+            lab[a + bw * bb] = out.length + 1;
+            q.push(a + bw * bb);
+          }
+        }
+        b.cx /= b.ids.length;
+        b.cy /= b.ids.length;
+        out.push(b);
       }
-    if (n) profile.push({ z, areaMm2: n * sp[0] * sp[1], transverseMm: x1 - x0 + sp[0], apMm: y1 - y0 + sp[1] });
+    // exclui ápices pulmonares e bolsas grandes (> 25 cm²)
+    return out.filter((b) => b.ids.length * sp[0] * sp[1] < 2500);
+  };
+  const airway = new Uint8Array(labels.length);
+  // semente: centro da via aérea laríngea (IA); senão, ao nível do hioide, o maior blob mediano
+  let seedK: number, seedXY: [number, number] | null = null;
+  if (larAir) {
+    const ps = [...larAir].map(pos);
+    const c = ps.reduce((a, p) => [a[0] + p[0], a[1] + p[1], a[2] + p[2]] as Vec3, [0, 0, 0] as Vec3).map((v) => v / ps.length);
+    seedK = Math.round((c[2] - o[2]) / sp[2]);
+    seedXY = [c[0], c[1]];
+  } else seedK = Math.round(((L.hyoidZ ?? o[2] + (nz / 2) * sp[2]) - o[2]) / sp[2]);
+  seedK = Math.max(0, Math.min(nz - 1, seedK));
+  const startBlobs = blobs(seedK);
+  if (!startBlobs.length) return { profile: [], zTop: 0, zBottom: 0, landmarks: L, alerts: ['Via aérea não identificada (sem ar interno junto à linha média).'], missing };
+  const dist2 = (b: Blob, x: number, y: number) => Math.hypot(b.cx - x, b.cy - y);
+  const pick0 = seedXY
+    ? startBlobs.reduce((a, b) => (dist2(b, seedXY![0], seedXY![1]) < dist2(a, seedXY![0], seedXY![1]) ? b : a))
+    : startBlobs.reduce((a, b) => (b.ids.length > a.ids.length ? b : a));
+  const chosen = new Map<number, Blob>();
+  chosen.set(seedK, pick0);
+  const area = (b: Blob) => b.ids.length * sp[0] * sp[1];
+  for (const dir of [-1, 1]) {
+    // "good" = último corte com lúmen real (≥ 20 mm²): referência de posição, para não seguir bolhas
+    let prev = pick0, good = pick0, gaps = 0;
+    for (let k = seedK + dir; k >= 0 && k < nz; k += dir) {
+      if (o[2] + k * sp[2] > zTopLimit) break;
+      const bs = blobs(k);
+      // candidatos: sobrepõem-se ao corte anterior ou estão a < 15 mm do último lúmen real
+      const cands = bs.filter((b) => {
+        for (const c of b.set) if (prev.set.has(c) || good.set.has(c)) return true;
+        return dist2(b, good.cx, good.cy) < 20;
+      });
+      const best = cands.length ? cands.reduce((a, b) => (area(b) > area(a) ? b : a)) : null;
+      if (!best || (area(best) < 20 && area(good) >= 20 && gaps < 12)) {
+        // glote fechada / corte sem lúmen: regista o que houver (ou 0) e continua (até 12 cortes)
+        if (++gaps > 12) break;
+        chosen.set(k, best ?? { ids: [], cx: good.cx, cy: good.cy, set: new Set() });
+        if (best) prev = best;
+        continue;
+      }
+      gaps = 0;
+      chosen.set(k, best);
+      prev = best;
+      if (area(best) >= 20) good = best;
+    }
   }
+  /** y do centro do lúmen em cada cota z (para distinguir o que está à frente da via aérea) */
+  const lumenY = (z: number): number | undefined => {
+    const k = Math.round((z - o[2]) / sp[2]);
+    for (let d = 0; d <= 4; d++)
+      for (const kk of [k - d, k + d]) {
+        const b = chosen.get(kk);
+        if (b && b.ids.length) return b.cy;
+      }
+    return undefined;
+  };
+  let profile: AreaSample[] = [];
+  for (const k of [...chosen.keys()].sort((a, b) => a - b)) {
+    const b = chosen.get(k)!;
+    let x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity;
+    for (const id of b.ids) {
+      airway[id] = 1;
+      const p = pos(id);
+      x0 = Math.min(x0, p[0]); x1 = Math.max(x1, p[0]);
+      y0 = Math.min(y0, p[1]); y1 = Math.max(y1, p[1]);
+    }
+    profile.push({ z: o[2] + k * sp[2], areaMm2: b.ids.length * sp[0] * sp[1], transverseMm: b.ids.length ? x1 - x0 + sp[0] : 0, apMm: b.ids.length ? y1 - y0 + sp[1] : 0 });
+  }
+  let a0 = 0, a1 = profile.length;
+  while (a0 < a1 && profile[a0].areaMm2 === 0) a0++;
+  while (a1 > a0 && profile[a1 - 1].areaMm2 === 0) a1--;
+  profile = profile.slice(a0, a1);
   if (profile.length < 3) return { profile, zTop: 0, zBottom: 0, landmarks: L, alerts: ['Via aérea demasiado curta na região analisada.'], missing };
   // descarta os cortes das extremidades (bordos do volume / topo da orofaringe)
   const inner = profile.slice(1, -1);
@@ -160,7 +225,7 @@ export function airwayReport(vol: Volume, labels: Uint8Array, structs: Uint8Arra
 
   const levelOf = (z: number) => {
     if (L.cricoidBottomZ !== undefined && z < L.cricoidBottomZ) return 'traqueia';
-    if (L.cricoidBottomZ !== undefined && L.thyroidNotchZ !== undefined && z < L.thyroidNotchZ - 15) return 'laringe (glote/subglote)';
+    if (L.cricoidBottomZ !== undefined && L.thyroidNotchZ !== undefined && z < L.thyroidNotchZ - 10) return 'laringe (glote/subglote)';
     if (L.hyoidZ !== undefined && z < L.hyoidZ) return 'laringe supraglótica / hipofaringe';
     return 'orofaringe';
   };
@@ -185,7 +250,7 @@ export function airwayReport(vol: Volume, labels: Uint8Array, structs: Uint8Arra
   let tumorAdjacent = false;
   if (tumors.length && structs) {
     const seed = new Uint8Array(labels.length);
-    for (let i = 0; i < seed.length; i++) if (comp[i] === best) seed[i] = 1;
+    seed.set(airway);
     const d = chamferDistance(seed, vol.dims, sp, 60);
     for (const [id, name] of tumors) {
       let m = Infinity;
@@ -202,15 +267,23 @@ export function airwayReport(vol: Volume, labels: Uint8Array, structs: Uint8Arra
   }
 
   const stenosisPct = ref ? Math.max(0, (1 - minS.areaMm2 / ref) * 100) : undefined;
-  if (stenosisPct !== undefined && stenosisPct >= 50)
-    alerts.push(`Estreitamento de ${stenosisPct.toFixed(0)} % da via aérea (${levelOf(minS.z)}, z = ${minS.z.toFixed(0)} mm).`);
+  const glottic = L.thyroidNotchZ !== undefined && L.cricoidBottomZ !== undefined && minS.z <= L.thyroidNotchZ && minS.z >= L.cricoidBottomZ && minS.areaMm2 < 40;
+  let outsideGlottis: AreaSample | undefined;
+  if (glottic) {
+    const rest = inner.filter((s) => Math.abs(s.z - minS.z) > 10 && s.areaMm2 > 0);
+    if (rest.length) outsideGlottis = rest.reduce((a, s) => (s.areaMm2 < a.areaMm2 ? s : a));
+    alerts.push(
+      `Ponto mais estreito na glote (${minS.areaMm2.toFixed(0)} mm²): pode corresponder a cordas vocais em adução durante a aquisição — confirmar clinicamente (nasofibrolaringoscopia).` +
+        (outsideGlottis && ref ? ` Fora da glote, a área mínima é ${outsideGlottis.areaMm2.toFixed(0)} mm² (${levelOf(outsideGlottis.z)}, ${Math.max(0, (1 - outsideGlottis.areaMm2 / ref) * 100).toFixed(0)} % menor que a traqueia).` : ''),
+    );
+  } else if (stenosisPct !== undefined && stenosisPct >= 50)
+    alerts.push(`Estreitamento de ${stenosisPct.toFixed(0)} % em relação à área traqueal (${levelOf(minS.z)}, z = ${minS.z.toFixed(0)} mm).`);
 
-  // subglote: cortes ao nível da cricoide
+  // subglote: 10 mm inferiores da cricoide (a lâmina posterior sobe até à glote)
   let subglottic: AirwayReport['subglottic'];
-  if (cricoid) {
-    const cz = [...cricoid].map((id) => pos(id)[2]);
-    const z0 = Math.min(...cz), z1 = Math.max(...cz);
-    const at = inner.filter((s) => s.z >= z0 && s.z <= z1);
+  if (L.cricoidBottomZ !== undefined) {
+    const z0 = L.cricoidBottomZ, z1 = z0 + 10;
+    const at = inner.filter((s) => s.z >= z0 && s.z <= z1 && s.areaMm2 > 0);
     if (at.length) {
       const m = at.reduce((a, s) => (s.transverseMm < a.transverseMm ? s : a));
       subglottic = { z: m.z, transverseMm: m.transverseMm, apMm: m.apMm, areaMm2: m.areaMm2 };
@@ -222,32 +295,39 @@ export function airwayReport(vol: Volume, labels: Uint8Array, structs: Uint8Arra
     const k = Math.round((z - o[2]) / sp[2]);
     const i = Math.round((midX - o[0]) / sp[0]);
     if (k < 0 || k >= nz || i < 0 || i >= nx) return null;
-    let skin = -1, airway = -1, isth = 0;
+    let skin = -1, airJ = -1, isth = 0;
     for (let j = 0; j < ny; j++) {
       const id = i + nx * (j + ny * k);
       if (skin < 0 && labels[id] !== LABEL_NONE && labels[id] !== LABEL_AIR) skin = j;
-      if (skin >= 0 && comp[id] === best) {
-        airway = j;
+      if (skin >= 0 && airway[id]) {
+        airJ = j;
         break;
       }
       if (skin >= 0 && thyroidGland && structs && names.get(structs[id])?.match(/tiroide$|glândula tiroide/i)) isth++;
     }
-    if (skin < 0 || airway < 0) return null;
-    return { skinPt: [midX, o[1] + skin * sp[1], z] as Vec3, depthMm: (airway - skin) * sp[1], isthmusMm: isth * sp[1] };
+    if (skin < 0 || airJ < 0) return null;
+    return { skinPt: [midX, o[1] + skin * sp[1], z] as Vec3, depthMm: (airJ - skin) * sp[1], isthmusMm: isth * sp[1] };
   };
 
-  // membrana cricotiroideia
+  // membrana cricotiroideia: entre o bordo inferior da cartilagem tiroide e o arco ANTERIOR da cricoide,
+  // usando só cartilagem à frente do lúmen da via aérea
   let cricothyroid: AirwayReport['cricothyroid'];
   if (thyrCart && cricoid) {
-    const tc = near(thyrCart, 10), cc = near(cricoid, 10);
-    if (tc.length && cc.length) {
+    const front = (pts: Vec3[]) => pts.filter((p) => {
+      const ly = lumenY(p[2]);
+      return ly !== undefined && p[1] < ly - 3;
+    });
+    const tc = front(near(thyrCart, 10)), cc = front(near(cricoid, 10));
+    if (!cc.length) missing.push('arco anterior da cricoide (não calcificado/não segmentado: membrana cricotiroideia não medida)');
+    else if (tc.length) {
       const top = Math.min(...tc.map((p) => p[2]));
-      const bottom = Math.max(...cc.filter((p) => p[2] < top).map((p) => p[2]), -Infinity);
-      if (Number.isFinite(bottom) && top > bottom) {
+      const below = cc.filter((p) => p[2] < top).map((p) => p[2]);
+      const bottom = below.length ? Math.max(...below) : -Infinity;
+      if (Number.isFinite(bottom) && top - bottom >= 2) {
         const zc = (top + bottom) / 2;
         const r = midRay(zc);
         if (r) cricothyroid = { heightMm: top - bottom, skinDepthMm: r.depthMm, point: r.skinPt };
-      }
+      } else missing.push('espaço cricotiroideu (cartilagens contíguas na segmentação)');
     }
   }
 
