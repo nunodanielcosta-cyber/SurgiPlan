@@ -1,0 +1,233 @@
+import { buildRTSTRUCT, buildSEG, rtTypeFor, type ExportStructure } from '../core/dicomExport';
+import { retrieveSeries, searchSeries, searchStudies, storeInstances, type DicomWebConfig } from '../core/dicomweb';
+import type { SeriesRefs } from '../core/dicom';
+import type { StructureDef } from '../core/structures';
+import type { Volume } from '../core/volume';
+import type { Viewer3D } from '../viewer/viewer3d';
+
+export interface HospitalDeps {
+  viewer: Viewer3D;
+  volume: () => Volume | null;
+  structs: () => Uint8Array | null;
+  defs: () => StructureDef[];
+  refs: () => SeriesRefs | null;
+  /** abre uma série descarregada do PACS como se fosse uma pasta DICOM */
+  openFiles: (files: ArrayBuffer[]) => Promise<void>;
+  /** texto do registo do plano (HTML), na ordem cronológica */
+  planLog: () => string[];
+  structVolume: (id: number) => number;
+  toast: (m: string, ok?: boolean) => void;
+  busy: (on: boolean, msg?: string) => void;
+}
+
+const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
+const CFG = 'surgiplan-pacs-v1';
+const esc = (s: string) => s.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]!);
+
+function download(bytes: Uint8Array | string, name: string, type: string) {
+  const blob = new Blob([bytes as BlobPart], { type });
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = name;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+}
+
+/** Painel "Integração hospitalar": PACS (DICOMweb), exportação SEG/RTSTRUCT e relatório. */
+export class HospitalTool {
+  constructor(private d: HospitalDeps) {
+    try {
+      const c = JSON.parse(localStorage.getItem(CFG) || '{}');
+      if (c.url) ($('hp-url') as HTMLInputElement).value = c.url;
+    } catch {
+      /* sem armazenamento */
+    }
+    $('hp-search').onclick = () => this.search().catch((e) => this.fail(e));
+    $('hp-seg').onclick = () => this.exportSEG();
+    $('hp-rt').onclick = () => this.exportRT();
+    $('hp-stow').onclick = () => this.send().catch((e) => this.fail(e));
+    $('hp-report').onclick = () => this.report();
+  }
+
+  private fail(e: unknown) {
+    const m = (e as Error).message;
+    this.d.toast(/Failed to fetch|NetworkError|CORS/i.test(m) ? 'Não foi possível contactar o PACS (rede ou CORS). Confirme o URL DICOMweb e que o servidor aceita pedidos desta origem.' : m);
+    this.d.busy(false);
+  }
+
+  private cfg(): DicomWebConfig {
+    const url = ($('hp-url') as HTMLInputElement).value.trim();
+    if (!url) throw new Error('Indique o URL DICOMweb do PACS (ex.: https://pacs.hospital/dicom-web).');
+    try {
+      localStorage.setItem(CFG, JSON.stringify({ url }));
+    } catch {
+      /* */
+    }
+    // o token não é guardado
+    return { baseUrl: url, auth: ($('hp-auth') as HTMLInputElement).value.trim() || undefined };
+  }
+
+  private async search() {
+    const c = this.cfg();
+    const q = ($('hp-q') as HTMLInputElement).value.trim();
+    const kind = ($('hp-qkind') as HTMLSelectElement).value;
+    this.d.busy(true, 'A pesquisar no PACS…');
+    try {
+      const rows = await searchStudies(c, kind === 'id' ? { patientID: q } : kind === 'acc' ? { accession: q } : { patientName: q.includes('*') ? q : `*${q}*` });
+      const el = $('hp-results');
+      el.innerHTML = rows.length ? '' : '<p class="muted small">Sem resultados.</p>';
+      for (const r of rows) {
+        const row = document.createElement('div');
+        row.className = 'pacs-row';
+        row.innerHTML = `<b>${esc(r.patientName || '—')}</b> · ${esc(r.patientID)} · ${esc(r.date)} · ${esc(r.modalities)}<br><span class="muted">${esc(r.description || '')}${r.accession ? ' · acesso ' + esc(r.accession) : ''}</span><div class="series"></div>`;
+        row.onclick = async (ev) => {
+          if ((ev.target as HTMLElement).closest('.series')) return;
+          const box = row.querySelector('.series') as HTMLElement;
+          this.d.busy(true, 'A ler as séries…');
+          try {
+            const ss = await searchSeries(c, r.studyUID);
+            box.innerHTML = '';
+            for (const s of ss.filter((x) => /CT|MR|PT/.test(x.modality))) {
+              const b = document.createElement('button');
+              b.className = 'btn';
+              b.textContent = `${s.modality} ${s.number ? '#' + s.number : ''} ${s.description} (${s.instances})`;
+              b.onclick = () => this.open(c, r.studyUID, s.seriesUID).catch((e) => this.fail(e));
+              box.appendChild(b);
+            }
+            if (!box.children.length) box.innerHTML = '<span class="muted">Sem séries de TAC/RM/PET.</span>';
+          } catch (e) {
+            this.fail(e);
+          } finally {
+            this.d.busy(false);
+          }
+        };
+        el.appendChild(row);
+      }
+    } finally {
+      this.d.busy(false);
+    }
+  }
+
+  private async open(c: DicomWebConfig, study: string, series: string) {
+    this.d.busy(true, 'A descarregar do PACS…');
+    try {
+      const files = await retrieveSeries(c, study, series, (m) => this.d.busy(true, m));
+      this.d.busy(false);
+      await this.d.openFiles(files);
+      this.d.toast(`${files.length} imagens recebidas do PACS.`, true);
+    } finally {
+      this.d.busy(false);
+    }
+  }
+
+  private selected(): ExportStructure[] {
+    const onlyVisible = ($('hp-visible') as HTMLInputElement).checked;
+    return this.d
+      .defs()
+      .filter((s) => (!onlyVisible || s.visible) && this.d.structVolume(s.id) > 0)
+      .map((s) => ({
+        id: s.id,
+        name: s.name,
+        color: s.color,
+        rtType: rtTypeFor(s.name, s.critical),
+        algorithm: /pincel|manual/i.test(s.source ?? '') ? 'MANUAL' : 'SEMIAUTOMATIC',
+      }));
+  }
+
+  private ctx() {
+    const v = this.d.volume(), st = this.d.structs();
+    if (!v || !st) throw new Error('Carregue um exame.');
+    const structures = this.selected();
+    if (!structures.length) throw new Error('Não há estruturas (visíveis) para exportar.');
+    return { volume: v, structs: st, structures, refs: this.d.refs(), seriesDescription: 'SurgiPlan – plano cirúrgico' };
+  }
+
+  private warnRefs() {
+    if (!this.d.refs()) this.d.toast('Exame sem DICOM de origem (fantoma/NIfTI): o ficheiro terá um novo estudo e doente anónimo.');
+  }
+
+  exportSEG() {
+    try {
+      this.warnRefs();
+      const r = buildSEG(this.ctx());
+      download(r.bytes, 'surgiplan-seg.dcm', 'application/dicom');
+      this.d.toast(`DICOM SEG exportado (${r.frames} cortes).`, true);
+    } catch (e) {
+      this.fail(e);
+    }
+  }
+
+  exportRT() {
+    try {
+      this.warnRefs();
+      const r = buildRTSTRUCT(this.ctx());
+      download(r.bytes, 'surgiplan-rtstruct.dcm', 'application/dicom');
+      this.d.toast(`RTSTRUCT exportado (${r.contours} contornos).`, true);
+    } catch (e) {
+      this.fail(e);
+    }
+  }
+
+  private async send() {
+    const c = this.cfg();
+    const ctx = this.ctx();
+    if (!this.d.refs() && !confirm('Este exame não veio do PACS/DICOM: será criado um estudo novo com doente anónimo. Enviar mesmo assim?')) return;
+    this.d.busy(true, 'A enviar para o PACS…');
+    try {
+      const seg = buildSEG(ctx), rt = buildRTSTRUCT(ctx);
+      const r = await storeInstances(c, [seg.bytes, rt.bytes], ctx.refs?.study.studyUID || undefined);
+      this.d.toast(`PACS: ${r.stored} objeto(s) guardado(s)${r.failed ? `, ${r.failed} recusado(s)` : ''}.`, !r.failed);
+    } finally {
+      this.d.busy(false);
+    }
+  }
+
+  /** Relatório para a consulta de grupo / processo clínico (abre numa janela para imprimir em PDF). */
+  report() {
+    const v = this.d.volume();
+    if (!v) return;
+    const refs = this.d.refs();
+    const viewer = this.d.viewer;
+    const shots: string[] = [];
+    for (const view of ['anterior', 'lateral-d', 'lateral-e', 'oblíqua'] as const) {
+      viewer.setView(view);
+      shots.push(viewer.screenshot());
+    }
+    viewer.setView('oblíqua');
+    const html = (id: string) => (document.getElementById(id)?.innerHTML ?? '').trim();
+    const defs = this.d.defs().filter((s) => this.d.structVolume(s.id) > 0);
+    const st = refs?.study;
+    const today = new Date().toLocaleDateString('pt-PT');
+    const sections: [string, string][] = [
+      ['Tumor e oncologia', html('on-report')],
+      ['Reconstrução', html('rc-report') + html('rc-reach-info')],
+      ['Via aérea', html('aw-report')],
+    ];
+    const doc = `<!doctype html><html lang="pt"><head><meta charset="utf-8"><title>Plano cirúrgico${st?.patientName ? ' – ' + esc(st.patientName.replace(/\^/g, ' ')) : ''}</title>
+<style>
+body{font:12px/1.45 system-ui,-apple-system,Segoe UI,Roboto,sans-serif;color:#111;margin:18mm;}
+h1{font-size:18px;margin:0 0 4px}h2{font-size:14px;margin:18px 0 6px;border-bottom:1px solid #999;padding-bottom:2px}
+table{border-collapse:collapse;width:100%;margin:4px 0}td,th{border-bottom:1px solid #ddd;padding:3px 4px;text-align:left;vertical-align:top}
+.meta td:first-child{color:#555;width:30%}.shots{display:grid;grid-template-columns:repeat(4,1fr);gap:6px}.shots img{width:100%;height:60mm;object-fit:cover;background:#111;border-radius:4px}
+.muted,.m{color:#555}.ok{color:#15803d}.warn,.warnc{color:#b45309}button,input,select,svg{display:none}ol{padding-left:18px}
+.disc{margin-top:24px;font-size:10px;color:#666}@media print{.noprint{display:none}h2{break-after:avoid}.shots{break-inside:avoid}}
+</style></head><body>
+<p class="noprint"><button style="display:inline-block" onclick="print()">Imprimir / guardar PDF</button></p>
+<h1>Plano cirúrgico — cabeça e pescoço</h1>
+<table class="meta">
+<tr><td>Doente</td><td>${esc((st?.patientName || 'anónimo').replace(/\^/g, ' '))} · ID ${esc(st?.patientID || '—')}${st?.patientBirthDate ? ' · nasc. ' + esc(st.patientBirthDate) : ''}${st?.patientSex ? ' · ' + esc(st.patientSex) : ''}</td></tr>
+<tr><td>Exame</td><td>${esc(refs?.modality || v.modality)} ${esc(st?.studyDate || '')} ${esc(st?.studyDescription || '')}${st?.accessionNumber ? ' · acesso ' + esc(st.accessionNumber) : ''}</td></tr>
+<tr><td>Data do plano</td><td>${today}</td></tr></table>
+<h2>Modelo 3D</h2><div class="shots">${shots.map((s) => `<img src="${s}">`).join('')}</div>
+<h2>Estruturas</h2><table><tr><th>Estrutura</th><th>Volume</th><th></th></tr>${defs.map((s) => `<tr><td><span style="color:${s.color}">■</span> ${esc(s.name)}</td><td>${this.d.structVolume(s.id).toLocaleString('pt-PT', { maximumFractionDigits: 2 })} cm³</td><td>${s.critical ? 'crítica' : ''}</td></tr>`).join('')}</table>
+${sections.filter(([, h]) => h).map(([t, h]) => `<h2>${t}</h2>${h}`).join('')}
+<h2>Registo do plano</h2><ol>${this.d.planLog().map((l) => `<li>${l}</li>`).join('')}</ol>
+<p class="disc">Gerado pelo SurgiPlan. Ferramenta de apoio ao planeamento: as medições e segmentações automáticas devem ser verificadas pelo cirurgião e pela imagiologia; não substituem o juízo clínico.</p>
+</body></html>`;
+    const w = window.open('', '_blank');
+    if (w) {
+      w.document.write(doc);
+      w.document.close();
+    } else download(doc, 'plano-cirurgico.html', 'text/html');
+  }
+}

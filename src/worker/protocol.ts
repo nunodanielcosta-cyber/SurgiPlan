@@ -1,7 +1,7 @@
 import type { SegParams } from '../core/segmentation';
 import type { MeshData } from '../core/surfaceNets';
 import type { Volume } from '../core/volume';
-import type { SeriesSummary } from '../core/dicom';
+import type { SeriesRefs, SeriesSummary } from '../core/dicom';
 
 type Grid = { dims: Volume['dims']; spacing: Volume['spacing']; origin: Volume['origin'] };
 
@@ -55,6 +55,7 @@ export type WorkerResponse =
       selected: string;
       warnings: string[];
       structs?: Uint8Array;
+      refs?: SeriesRefs;
     }
   | { id: number; type: 'segmented'; labels: Uint8Array; depth: Uint16Array }
   | { id: number; type: 'meshes'; kind: 'tissue' | 'struct'; meshes: { id: number; mesh: MeshData; vertexLabels?: Uint8Array }[] }

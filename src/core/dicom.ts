@@ -20,6 +20,46 @@ export interface DicomSlice {
   colDir: Vec3;
   instanceNumber: number;
   pixels: Float32Array; // já com rescale slope/intercept
+  /** identificadores para exportar objetos DICOM derivados (SEG, RTSTRUCT) ligados ao exame original */
+  ref?: DicomRef;
+}
+
+/** Módulos de doente/estudo/série e identificadores da instância (para objetos derivados). */
+export interface DicomRef {
+  sopClassUID: string;
+  sopInstanceUID: string;
+  studyUID: string;
+  frameOfReferenceUID: string;
+  patientName: string;
+  patientID: string;
+  patientBirthDate: string;
+  patientSex: string;
+  studyDate: string;
+  studyTime: string;
+  studyID: string;
+  accessionNumber: string;
+  referringPhysician: string;
+  studyDescription: string;
+}
+
+/** Referências de uma série carregada (para o SEG/RTSTRUCT e o PACS). */
+export interface SeriesRefs {
+  seriesUID: string;
+  modality: string;
+  study: Omit<DicomRef, 'sopClassUID' | 'sopInstanceUID'>;
+  instances: { sopClassUID: string; sopInstanceUID: string; z: number }[];
+}
+
+export function seriesRefs(slices: DicomSlice[]): SeriesRefs | null {
+  const withRef = slices.filter((s) => s.ref?.sopInstanceUID);
+  if (!withRef.length) return null;
+  const { sopClassUID: _c, sopInstanceUID: _i, ...study } = withRef[0].ref!;
+  return {
+    seriesUID: withRef[0].seriesUID,
+    modality: withRef[0].modality,
+    study,
+    instances: withRef.map((s) => ({ sopClassUID: s.ref!.sopClassUID, sopInstanceUID: s.ref!.sopInstanceUID, z: s.ipp[2] })),
+  };
 }
 
 export interface SeriesSummary {
@@ -106,6 +146,22 @@ export async function parseDicomSlice(buf: ArrayBuffer): Promise<DicomSlice | nu
     colDir: [iop[3], iop[4], iop[5]],
     instanceNumber: ds.intString('x00200013') ?? 0,
     pixels,
+    ref: {
+      sopClassUID: ds.string('x00080016') ?? '',
+      sopInstanceUID: ds.string('x00080018') ?? '',
+      studyUID: ds.string('x0020000d') ?? '',
+      frameOfReferenceUID: ds.string('x00200052') ?? '',
+      patientName: ds.string('x00100010') ?? '',
+      patientID: ds.string('x00100020') ?? '',
+      patientBirthDate: ds.string('x00100030') ?? '',
+      patientSex: ds.string('x00100040') ?? '',
+      studyDate: ds.string('x00080020') ?? '',
+      studyTime: ds.string('x00080030') ?? '',
+      studyID: ds.string('x00200010') ?? '',
+      accessionNumber: ds.string('x00080050') ?? '',
+      referringPhysician: ds.string('x00080090') ?? '',
+      studyDescription: ds.string('x00081030') ?? '',
+    },
   };
 }
 

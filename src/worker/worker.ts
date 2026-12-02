@@ -1,5 +1,5 @@
 /// <reference lib="webworker" />
-import { buildVolumeFromSlices, makeSeriesSampler, parseDicomSlice, summarizeSeries, type DicomSlice, type SeriesSampler } from '../core/dicom';
+import { buildVolumeFromSlices, makeSeriesSampler, parseDicomSlice, seriesRefs, summarizeSeries, type DicomSlice, type SeriesSampler } from '../core/dicom';
 import { makeModelGrid, sampleToGrid, volumeSampler } from '../ai/preprocess';
 import { normalize } from '../ai/sliding';
 import { meshBody, meshLabel } from '../core/meshing';
@@ -62,7 +62,7 @@ ctx.onmessage = async (ev: MessageEvent<WorkerRequest>) => {
           req.maxVoxels,
           progress,
         );
-        post({ id: req.id, type: 'volume', volume, series, selected, warnings }, [volume.data.buffer]);
+        post({ id: req.id, type: 'volume', volume, series, selected, warnings, refs: seriesRefs(seriesSlices) ?? undefined }, [volume.data.buffer]);
         break;
       }
       case 'segment': {

@@ -361,6 +361,29 @@
         </section>
 
         <section>
+          <h2>Integração hospitalar</h2>
+          <p class="muted small">PACS por DICOMweb (pesquisar, abrir e enviar), exportação DICOM SEG e RTSTRUCT (abre no PACS, na radioterapia e na navegação) e relatório para a consulta de grupo.</p>
+          <details class="ai">
+            <summary>PACS (DICOMweb)</summary>
+            <div class="grid2">
+              <label>URL DICOMweb <input type="text" id="hp-url" placeholder="https://pacs/dicom-web" /></label>
+              <label>Token / utilizador:senha <input type="password" id="hp-auth" autocomplete="off" /></label>
+              <label>Procurar por <select id="hp-qkind"><option value="id">ID do doente</option><option value="name">nome</option><option value="acc">nº de acesso</option></select></label>
+              <label>Valor <input type="text" id="hp-q" /></label>
+            </div>
+            <div class="row"><button class="btn" id="hp-search">Pesquisar</button></div>
+            <div id="hp-results" class="small"></div>
+          </details>
+          <label class="small chk-row row"><input type="checkbox" id="hp-visible" checked /> só estruturas visíveis</label>
+          <div class="row">
+            <button class="btn" id="hp-seg">DICOM SEG</button>
+            <button class="btn" id="hp-rt">RTSTRUCT</button>
+            <button class="btn" id="hp-stow" title="Envia o SEG e o RTSTRUCT para o estudo no PACS">Enviar ao PACS</button>
+          </div>
+          <button class="btn primary wide" id="hp-report">Relatório (imprimir / PDF)</button>
+        </section>
+
+        <section>
           <h2>Registo do plano</h2>
           <ol id="log" class="log"></ol>
         </section>

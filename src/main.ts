@@ -20,6 +20,8 @@ import { detectNodes, type NodeCandidate } from './core/lymph';
 import { AirwayTool } from './ui/airwayTool';
 import { OncologyTool } from './ui/oncologyTool';
 import { ReconTool } from './ui/reconTool';
+import { HospitalTool } from './ui/hospitalTool';
+import type { SeriesRefs } from './core/dicom';
 import { labelAt as aiLabelAt, type ModelGrid } from './ai/preprocess';
 import type { ModelManifest } from './ai/manifest';
 import { packPlan, rleDecode, rleEncode, unpackPlan, volumeChecksum } from './core/planFile';
@@ -119,6 +121,8 @@ const state = {
   crit: null as { dist: Float32Array; nearest: Uint8Array } | null,
   protect: null as Uint8Array | null,
   seed: null as Vec3 | null,
+  /** identificadores DICOM da série carregada (para SEG/RTSTRUCT/PACS) */
+  refs: null as SeriesRefs | null,
 };
 
 const STRUCT_MESH_OFFSET = 1000;
@@ -469,6 +473,23 @@ const reconTool = new ReconTool({
   pickPivot: () => setMode('pivot'),
 });
 
+const hospitalTool = new HospitalTool({
+  viewer,
+  volume: () => state.volume,
+  structs: () => state.structs,
+  defs: () => state.structDefs,
+  refs: () => state.refs,
+  openFiles: async (files) => {
+    state.files = files;
+    await loadDicom();
+  },
+  planLog: () => [...state.notes, ...state.history.filter((h) => !h.undone).map((h) => h.text)],
+  structVolume: (id) => structVolumeCm3(id),
+  toast: (m, ok) => toast(m, ok),
+  busy: (on, msg) => setBusy(on ? 1 : -1, msg),
+});
+void hospitalTool;
+
 const fibulaTool = new FibulaTool({
   viewer,
   toast: (m, ok) => toast(m, ok),
@@ -530,10 +551,12 @@ async function loadDicom(seriesUID?: string) {
   $('series-row').classList.toggle('hidden', r.series.length < 2);
   for (const w of r.warnings) toast(w);
   await setVolume(r.volume);
+  state.refs = r.refs ?? null;
 }
 
 async function setVolume(vol: Volume, structs?: Uint8Array) {
   state.volume = vol;
+  state.refs = null;
   state.structs = structs ?? new Uint8Array(vol.data.length);
   state.structDefs = structs
     ? PHANTOM_STRUCTURES.map((p, i) => ({
@@ -950,6 +973,7 @@ async function savePlan() {
       mandible: mandibleTool.serialize(),
       airwayOutcome: airwayTool.outcome(),
       airwayAnalysed: !!airwayTool.report,
+      refs: state.refs,
     };
     const blocks: Record<string, Uint8Array | Int32Array | Int16Array | Float32Array> = { labels: rleEncode(state.labels) };
     if (state.structs) blocks.structs = rleEncode(state.structs);
@@ -1040,6 +1064,7 @@ async function openPlan(file: File) {
       if (meta.flap.simulated) flapTool.simulate();
     }
     if (meta.mandible) await mandibleTool.restore(meta.mandible);
+    if (meta.refs && !state.refs) state.refs = meta.refs;
     airwayTool.setOutcome(meta.airwayOutcome);
     airwayTool.report = null;
     if (meta.airwayAnalysed) airwayTool.run();

@@ -171,3 +171,6 @@ h3.sub { font-size: 12px; font-weight: 600; margin: 12px 0 6px; color: var(--tex
 ol.sug { margin: 4px 0 8px; padding-left: 18px; }
 ol.sug li { margin: 2px 0; }
 #rc-flap-info { margin: 6px 0; line-height: 1.4; }
+.pacs-row { padding: 6px; border: 1px solid var(--line); border-radius: 6px; margin: 4px 0; cursor: pointer; }
+.pacs-row .series { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 4px; }
+.grid2 input[type='password'] { width: 100%; min-width: 0; background: var(--panel-2); border: 1px solid var(--line); border-radius: 5px; padding: 4px 6px; color: var(--text); }
