@@ -208,3 +208,13 @@ body.ar-mode #ar-marks { display: block; }
 pre.mat { font-size: 11px; background: var(--panel-2); padding: 6px; border-radius: 5px; overflow: auto; }
 #pv-bar .btn { background: #e7e2d6; color: #222; border: 1px solid #cfc8b8; }
 #pv-bar .btn.primary { background: #1f6feb; color: #fff; border-color: #1f6feb; }
+.grid3 { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 4px 6px; }
+.grid3 label { display: flex; flex-direction: column; font-size: 11px; color: var(--muted); }
+select.wide { width: 100%; }
+svg.dvh { width: 100%; height: auto; background: var(--panel-2); border-radius: 6px; }
+svg.dvh text { fill: var(--muted); font-size: 9px; }
+svg.dvh .g { stroke: var(--line); stroke-width: 0.5; }
+svg.dvh .a { stroke: var(--muted); stroke-width: 0.8; }
+#fu-dvh .legend { display: flex; flex-wrap: wrap; gap: 4px 10px; font-size: 11px; margin: 4px 0; }
+#fu-dvh .legend i { display: inline-block; width: 10px; height: 3px; margin-right: 4px; vertical-align: middle; }
+#fu-info .ok { color: var(--ok); }

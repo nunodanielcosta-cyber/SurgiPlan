@@ -42,7 +42,12 @@ export type WorkerRequest =
       normalization: import('../ai/manifest').ModelManifest['normalization'];
       /** volume de trabalho (usado quando não há cortes DICOM originais, ex.: fantoma) */
       fallback?: Volume;
-    };
+    }
+  /** série secundária (RM/PET/TAC) e RTDOSE; ficam guardados no worker */
+  | { id: number; type: 'secondary'; files: ArrayBuffer[]; maxVoxels: number; seriesUID?: string; excludeSeries?: string }
+  | { id: number; type: 'register'; primary: Volume; init: import('../core/fusion').RigidParams; autoInit?: boolean }
+  | ({ id: number; type: 'resample'; params: import('../core/fusion').RigidParams; center: Volume['origin'] } & Grid)
+  | ({ id: number; type: 'doseGrid'; index: number; params?: import('../core/fusion').RigidParams; center?: Volume['origin'] } & Grid);
 
 export type WorkerResponse =
   | { id: number; type: 'progress'; message: string }
@@ -61,4 +66,15 @@ export type WorkerResponse =
   | { id: number; type: 'meshes'; kind: 'tissue' | 'struct'; meshes: { id: number; mesh: MeshData; vertexLabels?: Uint8Array }[] }
   | { id: number; type: 'nifti'; structs: Uint8Array; added: { id: number; rawName: string; voxels: number }[]; skipped: string[] }
   | { id: number; type: 'critdist'; dist: Float32Array; nearest: Uint8Array }
+  | {
+      id: number;
+      type: 'secondary';
+      series: SeriesSummary[];
+      selected: string;
+      info: { modality: string; description: string; frameOfReferenceUID: string; dims: Volume['dims']; spacing: Volume['spacing']; suv: boolean; suvNote: string } | null;
+      doses: { index: number; description: string; frameOfReferenceUID: string; maxDose: number; units: string; type: string; summation: string; dims: [number, number, number] }[];
+      warnings: string[];
+    }
+  | { id: number; type: 'registered'; params: import('../core/fusion').RigidParams; nmi: number; nmiStart: number }
+  | { id: number; type: 'resampled'; data: Float32Array; lo: number; hi: number; max: number }
   | { id: number; type: 'aiInput'; input: Float32Array; grid: import('../ai/preprocess').ModelGrid; fromOriginal: boolean };

@@ -11,6 +11,9 @@ import { configureWasm } from '../core/codecs';
 import openjpegWasmUrl from '@cornerstonejs/codec-openjpeg/decodewasm?url';
 import charlsWasmUrl from '@cornerstonejs/codec-charls/decodewasm?url';
 import type { WorkerRequest, WorkerResponse } from './protocol';
+import { initialParams, paramsToTransform, registerRigid, resampleToGrid, suvFactor } from '../core/fusion';
+import { doseToGrid, isRTDose, parseRTDose, type RTDose } from '../core/rtdose';
+import type { Volume } from '../core/volume';
 
 const ctx = self as unknown as DedicatedWorkerGlobalScope;
 
@@ -24,6 +27,18 @@ configureWasm({ openjpeg: { url: openjpegWasmUrl }, charls: { url: charlsWasmUrl
 /** amostrador dos cortes originais da última série carregada (para a IA, sem perda de resolução) */
 let seriesSampler: SeriesSampler | null = null;
 let seriesSlices: DicomSlice[] | null = null;
+/** série secundária (fusão) e doses importadas */
+let secVol: Volume | null = null;
+let doses: RTDose[] = [];
+
+function rangeOf(d: Float32Array): { lo: number; hi: number; max: number } {
+  const s: number[] = [];
+  let max = -Infinity;
+  for (let i = 0; i < d.length; i++) if (d[i] > max) max = d[i];
+  for (let i = 0; i < d.length; i += 13) s.push(d[i]);
+  s.sort((a, b) => a - b);
+  return { lo: s[Math.floor(s.length * 0.01)] ?? 0, hi: s[Math.floor(s.length * 0.995)] ?? 1, max };
+}
 
 ctx.onmessage = async (ev: MessageEvent<WorkerRequest>) => {
   const req = ev.data;
@@ -139,6 +154,75 @@ ctx.onmessage = async (ev: MessageEvent<WorkerRequest>) => {
         const input = sampleToGrid(grid, sample, (f) => progress(`A preparar a imagem para a IA… ${Math.round(f * 100)}%`));
         normalize(input, req.normalization);
         post({ id: req.id, type: 'aiInput', input, grid, fromOriginal: !!seriesSampler }, [input.buffer]);
+        break;
+      }
+      case 'secondary': {
+        const slices: DicomSlice[] = [];
+        const warnings: string[] = [];
+        const newDoses: RTDose[] = [];
+        for (let i = 0; i < req.files.length; i++) {
+          if (i % 25 === 0) progress(`A ler a 2.ª série… ${i}/${req.files.length}`);
+          const f = req.files[i];
+          try {
+            if (isRTDose(f)) {
+              newDoses.push(parseRTDose(f));
+              continue;
+            }
+            const s = await parseDicomSlice(f);
+            if (s && s.seriesUID !== req.excludeSeries) slices.push(s);
+          } catch (e) {
+            warnings.push((e as Error).message);
+          }
+        }
+        if (newDoses.length) doses = newDoses;
+        const series = summarizeSeries(slices);
+        let info = null;
+        let selected = '';
+        if (series.length) {
+          selected = req.seriesUID && series.some((s) => s.uid === req.seriesUID) ? req.seriesUID : series[0].uid;
+          const sel = slices.filter((s) => s.seriesUID === selected);
+          const vol = buildVolumeFromSlices(sel, req.maxVoxels, progress);
+          let suv = false, suvNote = '';
+          const pet = sel[0].pet;
+          if (pet) {
+            const f = suvFactor(pet);
+            if (f) {
+              for (let i = 0; i < vol.data.length; i++) vol.data[i] *= f;
+              suv = true;
+              suvNote = `SUV (peso ${pet.weightKg} kg, ${(pet.injectedBq / 1e6).toFixed(0)} MBq)`;
+            } else suvNote = `Sem dados para SUV (unidades ${pet.units || '?'}): valores em bruto`;
+          }
+          secVol = vol;
+          info = {
+            modality: sel[0].modality, description: sel[0].seriesDescription, frameOfReferenceUID: sel[0].ref?.frameOfReferenceUID ?? '',
+            dims: vol.dims, spacing: vol.spacing, suv, suvNote,
+          };
+        } else if (!newDoses.length) throw new Error(warnings[0] ?? 'Nenhuma imagem ou RTDOSE encontrado (a série principal é ignorada).');
+        post({
+          id: req.id, type: 'secondary', series, selected, info, warnings: [...new Set(warnings)].slice(0, 3),
+          doses: doses.map((d, index) => ({ index, description: d.description, frameOfReferenceUID: d.frameOfReferenceUID, maxDose: d.maxDose, units: d.units, type: d.type, summation: d.summation, dims: [d.cols, d.rows, d.frames] })),
+        });
+        break;
+      }
+      case 'register': {
+        if (!secVol) throw new Error('Carregue primeiro a 2.ª série.');
+        const r = registerRigid(req.primary, secVol, req.autoInit ? initialParams(req.primary, secVol, false) : req.init, progress);
+        post({ id: req.id, type: 'registered', params: r.params, nmi: r.nmi, nmiStart: r.nmiStart });
+        break;
+      }
+      case 'resample': {
+        if (!secVol) throw new Error('Sem 2.ª série.');
+        progress('A reamostrar a 2.ª série…');
+        const data = resampleToGrid(secVol, req, paramsToTransform(req.params, req.center));
+        post({ id: req.id, type: 'resampled', data, ...rangeOf(data) }, [data.buffer]);
+        break;
+      }
+      case 'doseGrid': {
+        const d = doses[req.index];
+        if (!d) throw new Error('Dose não encontrada.');
+        progress('A reamostrar a dose…');
+        const data = doseToGrid(d, req, req.params && req.center ? paramsToTransform(req.params, req.center) : undefined);
+        post({ id: req.id, type: 'resampled', data, ...rangeOf(data) }, [data.buffer]);
         break;
       }
       case 'critdist': {

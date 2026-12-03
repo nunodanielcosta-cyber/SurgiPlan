@@ -22,6 +22,8 @@ export interface DicomSlice {
   pixels: Float32Array; // já com rescale slope/intercept
   /** identificadores para exportar objetos DICOM derivados (SEG, RTSTRUCT) ligados ao exame original */
   ref?: DicomRef;
+  /** PET: dados para o SUV */
+  pet?: import('./fusion').PetInfo;
 }
 
 /** Módulos de doente/estudo/série e identificadores da instância (para objetos derivados). */
@@ -146,6 +148,7 @@ export async function parseDicomSlice(buf: ArrayBuffer): Promise<DicomSlice | nu
     colDir: [iop[3], iop[4], iop[5]],
     instanceNumber: ds.intString('x00200013') ?? 0,
     pixels,
+    pet: (ds.string('x00080060') ?? '') === 'PT' ? petInfo(ds) : undefined,
     ref: {
       sopClassUID: ds.string('x00080016') ?? '',
       sopInstanceUID: ds.string('x00080018') ?? '',
@@ -162,6 +165,25 @@ export async function parseDicomSlice(buf: ArrayBuffer): Promise<DicomSlice | nu
       referringPhysician: ds.string('x00080090') ?? '',
       studyDescription: ds.string('x00081030') ?? '',
     },
+  };
+}
+
+function petInfo(ds: DataSet): import('./fusion').PetInfo {
+  const rp = ds.elements.x00540016?.items?.[0]?.dataSet;
+  const t = (x?: string) => {
+    if (!x) return NaN;
+    const v = x.replace(/:/g, '').trim();
+    return Number(v.slice(0, 2)) * 3600 + Number(v.slice(2, 4) || 0) * 60 + Number(v.slice(4) || 0);
+  };
+  const start = rp?.string('x00181078'); // data/hora completas
+  return {
+    units: ds.string('x00541001') ?? '',
+    weightKg: ds.floatString('x00101030') ?? 0,
+    injectedBq: rp?.floatString('x00181074') ?? 0,
+    halfLifeS: rp?.floatString('x00181075') ?? 0,
+    injectionTime: start ? t(start.slice(8)) : t(rp?.string('x00181072')),
+    seriesTime: t(ds.string('x00080031') ?? ds.string('x00080032')),
+    decayCorrection: ds.string('x00541102') ?? '',
   };
 }
 

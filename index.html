@@ -147,6 +147,64 @@
         </section>
 
         <section>
+          <h2>Fusão de imagem e radioterapia</h2>
+          <p class="muted small">Junte uma RM, PET ou outra TAC (ex.: TAC de planeamento da radioterapia) à TAC principal e importe a dose (RTDOSE). PET/TC do mesmo aparelho ficam alinhadas pelo referencial DICOM; nas outras o registo é automático (informação mútua) e ajustável.</p>
+          <div class="row">
+            <label class="btn primary">2.ª série (pasta)<input id="fu-dir" type="file" webkitdirectory multiple hidden /></label>
+            <label class="btn">Ficheiros…<input id="fu-files" type="file" multiple hidden /></label>
+            <label class="btn">RTDOSE…<input id="fu-dose-file" type="file" multiple hidden /></label>
+          </div>
+          <div class="row hidden"><span class="lbl">Série</span><select id="fu-series"></select></div>
+          <div id="fu-info" class="small"></div>
+          <details class="ai">
+            <summary>Registo (rotação °, translação mm)</summary>
+            <div class="grid3">
+              <label>rx <input type="number" id="fu-rx" step="0.5" value="0" /></label>
+              <label>ry <input type="number" id="fu-ry" step="0.5" value="0" /></label>
+              <label>rz <input type="number" id="fu-rz" step="0.5" value="0" /></label>
+              <label>tx <input type="number" id="fu-tx" step="0.5" value="0" /></label>
+              <label>ty <input type="number" id="fu-ty" step="0.5" value="0" /></label>
+              <label>tz <input type="number" id="fu-tz" step="0.5" value="0" /></label>
+            </div>
+            <div class="row"><button class="btn" id="fu-register">Registo automático</button><button class="btn" id="fu-reset">Repor (DICOM)</button></div>
+            <div id="fu-reg-info" class="small muted"></div>
+          </details>
+          <div class="grid2">
+            <label>Opacidade <input type="range" id="fu-alpha" min="0" max="1" step="0.05" value="0.5" /></label>
+            <label>Cores <select id="fu-cmap"><option value="gray">cinzento</option><option value="hot">quente (PET)</option><option value="jet">arco-íris</option></select></label>
+            <label>Mín. <input type="number" id="fu-lo" /></label>
+            <label>Máx. <input type="number" id="fu-hi" /></label>
+          </div>
+          <div id="fu-cursor" class="small muted"></div>
+          <div id="fu-pet" class="hidden">
+            <h3 class="sub">PET: volume metabólico</h3>
+            <p class="muted small">Coloque o cursor na lesão (vistas 2D) e segmente.</p>
+            <div class="grid2">
+              <label>Limiar <select id="fu-pet-mode"><option value="percent">% do SUVmáx</option><option value="absolute">SUV absoluto</option></select></label>
+              <label>Valor <input type="number" id="fu-pet-val" value="41" step="0.5" /></label>
+              <label>Raio máx. (mm) <input type="number" id="fu-pet-r" value="40" step="5" /></label>
+            </div>
+            <div class="row"><button class="btn" id="fu-pet-seg">Segmentar lesão</button></div>
+            <div id="fu-pet-out" class="small"></div>
+          </div>
+          <div id="fu-dose" class="hidden">
+            <h3 class="sub">Dose (RTDOSE)</h3>
+            <select id="fu-dose-sel" class="wide"></select>
+            <div id="fu-dose-info" class="small muted"></div>
+            <div class="grid2">
+              <label class="chk"><input type="checkbox" id="fu-dose-show" checked /> mostrar dose</label>
+              <label>Opacidade <input type="range" id="fu-dose-alpha" min="0" max="1" step="0.05" value="0.45" /></label>
+              <label>A partir de (Gy) <input type="number" id="fu-dose-min" value="20" step="5" /></label>
+              <label>Isodose 3D (Gy) <input type="number" id="fu-iso-level" value="60" step="5" /></label>
+            </div>
+            <div class="row"><button class="btn" id="fu-dose-iso">Mostrar isodose 3D</button></div>
+            <div id="fu-dose-table" class="small"></div>
+            <label class="small">DVH <select id="fu-dvh-struct"></select></label>
+            <div id="fu-dvh"></div>
+          </div>
+        </section>
+
+        <section>
           <h2>Tumor e oncologia</h2>
           <p class="muted small">Contorne o tumor nas vistas 2D com o pincel (ou use o crescimento de região), defina a margem e simule a ressecção em bloco. Mede a relação com a mandíbula e cria o mapa de níveis do esvaziamento e os trajetos estimados dos nervos.</p>
           <div class="grid2">
@@ -371,7 +429,7 @@
               <label>Procurar por <select id="hp-qkind"><option value="id">ID do doente</option><option value="name">nome</option><option value="acc">nº de acesso</option></select></label>
               <label>Valor <input type="text" id="hp-q" /></label>
             </div>
-            <div class="row"><button class="btn" id="hp-search">Pesquisar</button></div>
+            <div class="row"><button class="btn" id="hp-search">Pesquisar</button><label class="small">abrir como <select id="hp-target"><option value="primary">série principal</option><option value="secondary">2.ª série (fusão/RTDOSE)</option></select></label></div>
             <div id="hp-results" class="small"></div>
           </details>
           <label class="small chk-row row"><input type="checkbox" id="hp-visible" checked /> só estruturas visíveis</label>

@@ -175,6 +175,18 @@ desfechos (Cormack-Lehane, técnica, traqueotomia) com exportação CSV, para no
 - **Vista do doente**: linguagem simples, antes/depois e passo a passo, e **folheto** imprimível com as imagens e
   espaço para perguntas.
 
+### Fusão de imagem e radioterapia
+
+- **2.ª série** (RM, PET, outra TAC — pasta, ficheiros ou PACS com "abrir como 2.ª série"): se partilhar o
+  referencial DICOM (ex.: PET/TC) fica alinhada diretamente; caso contrário faz-se **registo rígido automático por
+  informação mútua normalizada** (multirresolução), com ajuste manual de rotação/translação e valor NMI.
+- Sobreposição nas vistas 2D (cinzento, quente, arco-íris) com opacidade e janela; valor da 2.ª série no cursor.
+- **PET**: conversão para **SUV** (peso, dose injetada, correção de decaimento) e segmentação do volume metabólico
+  (41 % do SUVmáx ou SUV absoluto) → SUVmáx/médio/pico, **MTV** e **TLG**; cria uma estrutura.
+- **RTDOSE**: importação da dose (grelha, escala, offsets), sobreposição colorida, **isodose 3D**, tabela por
+  estrutura (Dmín/média/máx, D2cc, V30–V70) e **DVH** cumulativo; alerta de risco de osteorradionecrose na mandíbula
+  (≥ 60 Gy). Se a dose estiver no referencial da 2.ª série (TAC de planeamento), usa o registo calculado.
+
 ## Arquitetura
 
 ```
@@ -196,12 +208,14 @@ src/core/reconstruction.ts defeito, catálogo de retalhos, geodésicas, arco de 
 src/core/dicomExport.ts   escritor DICOM: SEG e RTSTRUCT
 src/core/dicomweb.ts      cliente DICOMweb (QIDO/WADO/STOW)
 src/core/registration.ts  registo rígido por pontos, FRE/TRE, pose da câmara (DLT, PnP)
+src/core/fusion.ts        registo por informação mútua, reamostragem, SUV e segmentação metabólica
+src/core/rtdose.ts        leitura RTDOSE, dose na grelha da TAC, DVH e estatísticas
 src/ai/                   manifesto, pré-processamento e janela deslizante (nnU-Net) para ONNX
 tools/export_nnunet_onnx.py  exportação de modelos nnU-Net / TotalSegmentator para ONNX
 src/core/phantom.ts       fantoma sintético de cabeça e pescoço (HU) para demonstração/testes
 src/worker/               processamento pesado num Web Worker (UI sempre fluida)
 src/viewer/               cena 3D (three.js) e vistas 2D
-src/ui/                   painéis: retalhos, fíbula, mandíbula, IA, via aérea, oncologia, reconstrução, hospital, bloco/RA/doente
+src/ui/                   painéis: retalhos, fíbula, mandíbula, IA, via aérea, oncologia, reconstrução, hospital, bloco/RA/doente, fusão/dose
 scripts/                  testes de fumo no browser (Playwright)
 tests/                    testes unitários (vitest) e fixtures DICOM comprimidas
 ```
@@ -220,7 +234,9 @@ que um corte expõe sempre os planos reais da imagem do doente.
 - Mandíbula: a espessura e os furos dos guias são fixos por defeito (3 mm, Ø 1,8 mm); a placa é um gabarito de
   moldagem (não substitui o desenho do fabricante); não há ainda guia para a fíbula com orientação de pedículo.
 - DICOM JPEG Extended 12 bits (1.2.840.10008.1.2.4.51) e multi-frame ainda não suportados; RTSTRUCT / DICOM SEG
-  exportados mas ainda não importados; sem fusão TAC/RM/PET nem importação de dose (RTDOSE).
+  exportados mas ainda não importados.
+- Fusão: registo **rígido** apenas (sem deformável — a posição do pescoço/mandíbula entre exames pode diferir);
+  confirmar sempre visualmente. Dose: só grelhas RTDOSE não comprimidas; sem soma de planos nem conversão EQD2.
 - Oncologia/reconstrução: os níveis e trajetos nervosos são aproximações geométricas; o alcance dos retalhos
   pediculados é um modelo simples (pedículo + ilha medidos a partir do pivô) e os valores do catálogo são referências
   da literatura — confirmar sempre clinicamente (Doppler/angio-TC).
@@ -231,4 +247,4 @@ que um corte expõe sempre os planos reais da imagem do doente.
   desenhos**, não para prever necrose. Falta o bilobado, V-Y e retalhos regionais (ex.: cervicofacial).
 - Fíbula: secção circular de diâmetro fixo (não usa a TAC da perna); guia sem gravação/numeração; não gera ainda
   guias de corte mandibulares nem placa de reconstrução pré-moldada.
-- Planos de corte sem "tampa"; registo/fusão TAC + RM; guardar/abrir planos.
+- Planos de corte sem "tampa".

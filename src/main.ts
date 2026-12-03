@@ -22,6 +22,7 @@ import { OncologyTool } from './ui/oncologyTool';
 import { ReconTool } from './ui/reconTool';
 import { HospitalTool } from './ui/hospitalTool';
 import { OrTool } from './ui/orTool';
+import { FusionTool } from './ui/fusionTool';
 import type { SeriesRefs } from './core/dicom';
 import { labelAt as aiLabelAt, type ModelGrid } from './ai/preprocess';
 import type { ModelManifest } from './ai/manifest';
@@ -483,10 +484,14 @@ const hospitalTool = new HospitalTool({
   defs: () => state.structDefs,
   refs: () => state.refs,
   openFiles: async (files) => {
+    if (($('hp-target') as HTMLSelectElement).value === 'secondary') {
+      await fusionTool.load(files);
+      return;
+    }
     state.files = files;
     await loadDicom();
   },
-  planLog: () => [...state.notes, ...state.history.filter((h) => !h.undone).map((h) => h.text)],
+  planLog: () => [...state.notes, ...(fusionTool.summary() ? [fusionTool.summary()] : []), ...state.history.filter((h) => !h.undone).map((h) => h.text)],
   structVolume: (id) => structVolumeCm3(id),
   toast: (m, ok) => toast(m, ok),
   busy: (on, msg) => setBusy(on ? 1 : -1, msg),
@@ -525,6 +530,24 @@ $('nav-lm-clear').onclick = () => {
   renderLandmarkCount();
   drawOverlay();
 };
+
+const fusionTool = new FusionTool({
+  viewer,
+  worker: (req, transfer, msg) => call(req, transfer, msg) as Promise<any>,
+  volume: () => state.volume,
+  primaryFrame: () => state.refs?.study.frameOfReferenceUID ?? '',
+  primarySeries: () => state.refs?.seriesUID ?? '',
+  structs: () => state.structs,
+  defs: () => state.structDefs,
+  cursor: () => state.cursor,
+  addStructure: (n, v, o) => addStructure(n, v, o),
+  render: () => renderSlices(),
+  toast: (m, ok) => toast(m, ok),
+  log: (html) => {
+    state.notes.push(html);
+    renderLog();
+  },
+});
 
 const fibulaTool = new FibulaTool({
   viewer,
@@ -605,6 +628,7 @@ async function setVolume(vol: Volume, structs?: Uint8Array) {
   state.protect = null;
   viewer.clearCustom('onc-');
   reconTool.clear();
+  fusionTool.clear();
   state.seed = null;
   renderStructures();
   state.labels = null;
@@ -1291,7 +1315,10 @@ function renderSlices() {
       sv.render({
         volume: vol, labels: state.labels, cursor: state.cursor, window: state.wl.window, level: state.wl.level,
         overlay: state.overlay, marks, structs, structColors, seed: state.mode === 'grow' ? state.seed : null,
+        layers: fusionTool.layers(),
       });
+    const fc = document.getElementById('fu-cursor');
+    if (fc) fc.textContent = fusionTool.cursorText();
   });
 }
 
@@ -1802,7 +1829,7 @@ renderLog();
 setMode('navigate');
 
 // API mínima para testes automáticos
-(window as any).surgiplan = { aiTool, state, viewer, loadPhantom, applyTool, setMode, undo, raymarch, editCtx, slicePick, flapTool, fibulaTool, oncologyTool, addStructure, reconTool, orTool };
+(window as any).surgiplan = { aiTool, state, viewer, loadPhantom, applyTool, setMode, undo, raymarch, editCtx, slicePick, flapTool, fibulaTool, oncologyTool, addStructure, reconTool, orTool, fusionTool };
 
 // arranque automático com o fantoma (?demo)
 if (new URLSearchParams(location.search).has('demo')) loadPhantom().catch((e) => toast(e.message));

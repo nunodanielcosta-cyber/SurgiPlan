@@ -17,7 +17,42 @@ export interface SliceState {
   /** semente do crescimento de região (índices) */
   seed?: [number, number, number] | null;
   marks: Vec3[]; // pontos (LPS) a mostrar
+  /** camadas fundidas (2.ª série, dose), na grelha do volume principal */
+  layers?: FusionLayer[];
 }
+
+export interface FusionLayer {
+  data: Float32Array;
+  lo: number;
+  hi: number;
+  cmap: 'gray' | 'hot' | 'jet';
+  alpha: number;
+  /** abaixo deste valor a camada não é desenhada */
+  min?: number;
+}
+
+/** Tabela de cores (256 entradas RGB). */
+function makeLut(cmap: FusionLayer['cmap']): Uint8Array {
+  const lut = new Uint8Array(256 * 3);
+  for (let i = 0; i < 256; i++) {
+    const t = i / 255;
+    let r = t, g = t, b = t;
+    if (cmap === 'hot') {
+      r = Math.min(1, t * 2.5);
+      g = Math.min(1, Math.max(0, t * 2.5 - 1));
+      b = Math.min(1, Math.max(0, t * 2.5 - 2) * 2);
+    } else if (cmap === 'jet') {
+      r = Math.min(1, Math.max(0, 1.5 - Math.abs(4 * t - 3)));
+      g = Math.min(1, Math.max(0, 1.5 - Math.abs(4 * t - 2)));
+      b = Math.min(1, Math.max(0, 1.5 - Math.abs(4 * t - 1)));
+    }
+    lut[i * 3] = r * 255;
+    lut[i * 3 + 1] = g * 255;
+    lut[i * 3 + 2] = b * 255;
+  }
+  return lut;
+}
+const LUTS = { gray: makeLut('gray'), hot: makeLut('hot'), jet: makeLut('jet') };
 
 const labelRGB = new Map<number, [number, number, number]>(
   LABELS.map((l) => {
@@ -113,6 +148,17 @@ export class SliceView {
             b = b * (1 - ov) + c[2] * ov;
           }
         }
+        if (s.layers)
+          for (const L of s.layers) {
+            const val = L.data[idx];
+            if (L.min !== undefined && !(val >= L.min)) continue;
+            let t = Math.round(((val - L.lo) / (L.hi - L.lo || 1)) * 255);
+            t = t < 0 ? 0 : t > 255 ? 255 : t;
+            const lut = LUTS[L.cmap], al = L.alpha;
+            r = r * (1 - al) + lut[t * 3] * al;
+            gg = gg * (1 - al) + lut[t * 3 + 1] * al;
+            b = b * (1 - al) + lut[t * 3 + 2] * al;
+          }
         if (s.structs && s.structColors) {
           const sid = s.structs[idx];
           const c = sid ? s.structColors.get(sid) : undefined;
