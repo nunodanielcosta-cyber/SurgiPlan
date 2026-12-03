@@ -37,6 +37,18 @@ npm run build      # versão estática em dist/ (pode ser alojada em qualquer se
   corpo, pele e gordura a ±1 % do DICOM; o osso fica cerca de 28 % abaixo porque satura nessa janela (melhor
   exportar em janela de osso).
 
+## Interface
+
+- **Barra superior** — exame aberto (com selo DICOM / NÃO DICOM / DEMONSTRAÇÃO / PLANO) e ações rápidas:
+  Abrir, Guardar, Desfazer/Refazer, Relatório, Bloco, Doente e Ajuda (?).
+- **Etapas à esquerda** — Exame → Anatomia → Cirurgia → Oncologia → Reconstrução → Bloco & doente. Cada etapa
+  mostra só os painéis dessa fase; um ponto verde marca as etapas já trabalhadas. Clicar outra vez na etapa
+  ativa esconde o painel e alarga a vista 3D.
+- **Ecrã inicial** — sem exame aberto, a vista 3D mostra as formas de começar (pasta DICOM, ficheiros, PACS,
+  imagens JPEG/PNG, demonstração); as outras etapas indicam que é preciso abrir um exame primeiro.
+- **Barra de estado** — orientação, ajuda da ferramenta ativa e dimensões do volume.
+- `?todas` no endereço mostra todas as secções ao mesmo tempo (ecrãs grandes e testes automáticos).
+
 ## Fluxo de trabalho
 
 1. **Dados de imagem** — "Abrir pasta DICOM" (ou arrastar a pasta para a janela 3D). Lê DICOM não comprimido
@@ -254,6 +266,7 @@ tools/export_nnunet_onnx.py  exportação de modelos nnU-Net / TotalSegmentator 
 src/core/phantom.ts       fantoma sintético de cabeça e pescoço (HU) para demonstração/testes
 src/worker/               processamento pesado num Web Worker (UI sempre fluida)
 src/viewer/               cena 3D (three.js) e vistas 2D; realism.ts: materiais realistas; cinematic.ts: path tracing do volume
+src/ui/shell.ts           moldura da interface: etapas, barra superior, ecrã inicial, ajuda
 src/ui/                   painéis: retalhos, fíbula, mandíbula, IA, via aérea, oncologia, reconstrução, hospital, bloco/RA/doente, fusão/dose
 scripts/                  testes de fumo no browser (Playwright)
 tests/                    testes unitários (vitest) e fixtures DICOM comprimidas

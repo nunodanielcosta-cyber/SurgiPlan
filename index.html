@@ -7,14 +7,40 @@
   </head>
   <body>
     <div id="app">
+      <header id="topbar">
+        <div class="tb-brand"><svg viewBox="0 0 32 32" aria-hidden="true"><defs><linearGradient id="lg" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#5ec8ff"/><stop offset="1" stop-color="#2dd4bf"/></linearGradient></defs><rect x="1" y="1" width="30" height="30" rx="8" fill="url(#lg)"/><path d="M16 7c-4.4 0-7.5 3.3-7.5 7.6 0 2.6 1.1 4.4 2.6 5.7V24a1 1 0 0 0 1 1h7.8a1 1 0 0 0 1-1v-2.2c1.2-.3 2.1-1.3 2.1-2.6v-1.6l1.3-.6c.4-.2.5-.6.3-1l-1.6-2.8C22.8 9.8 19.8 7 16 7Z" fill="none" stroke="#06202b" stroke-width="1.8" stroke-linejoin="round"/><path d="M13 14.5h5M15.5 12v5" stroke="#06202b" stroke-width="1.8" stroke-linecap="round"/></svg><div><b>SurgiPlan</b><span>Cabeça e pescoço</span></div></div>
+        <div id="tb-case" class="tb-case"><span class="tb-case-name">Nenhum exame aberto</span><span id="tb-badge" class="badge hidden"></span></div>
+        <div class="tb-actions">
+          <button class="tb-btn" id="tb-open" title="Abrir pasta DICOM"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v1H3Z"/><path d="M3 10h18l-1.6 7.4A2 2 0 0 1 17.4 19H5a2 2 0 0 1-2-2Z"/></svg><span>Abrir</span></button>
+          <button class="tb-btn" id="tb-save" title="Guardar o plano (.surgiplan)"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 3h11l3 3v13a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2Z"/><path d="M7 3v5h8V3M7 21v-7h10v7"/></svg><span>Guardar</span></button>
+          <span class="tb-sep"></span>
+          <button class="tb-btn icon-only" id="btn-undo" disabled title="Desfazer (Ctrl+Z)"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 14 4 9l5-5"/><path d="M4 9h11a5 5 0 0 1 0 10h-3"/></svg></button>
+          <button class="tb-btn icon-only" id="btn-redo" disabled title="Refazer (Ctrl+Y)"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m15 14 5-5-5-5"/><path d="M20 9H9a5 5 0 0 0 0 10h3"/></svg></button>
+          <span class="tb-sep"></span>
+          <button class="tb-btn" id="tb-report" title="Relatório do plano para imprimir/PDF"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 3H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9Z"/><path d="M14 3v6h6M8 13h8M8 17h6"/></svg><span>Relatório</span></button>
+          <button class="tb-btn" id="tb-or" title="Modo bloco operatório (ecrã inteiro, passo a passo)"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/></svg><span>Bloco</span></button>
+          <button class="tb-btn accent" id="tb-patient" title="Explicar a cirurgia ao doente"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="8" r="4"/><path d="M4 21a8 8 0 0 1 16 0"/></svg><span>Doente</span></button>
+          <button class="tb-btn icon-only" id="tb-help" title="Ajuda e atalhos"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M9.5 9a2.5 2.5 0 1 1 3.5 2.3c-.6.3-1 .9-1 1.6v.6M12 17h.01"/></svg></button>
+        </div>
+      </header>
+      <nav id="rail" aria-label="Etapas do planeamento">
+        <button class="rail-btn" data-tab="exame" title="Abrir o exame, segmentar os tecidos, juntar outras imagens e ligar ao PACS."><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="3"/><circle cx="12" cy="12" r="5"/><path d="M12 7v10M7 12h10" opacity=".55"/></svg><span>Exame</span></button>
+        <button class="rail-btn" data-tab="anatomia" title="Camadas de tecido, estruturas segmentadas (IA) e planos de corte do modelo."><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3c-3.9 0-6.6 2.9-6.6 6.7 0 2.3 1 3.9 2.3 5V18a1 1 0 0 0 1 1h6.8a1 1 0 0 0 1-1v-1.9c1-.3 1.8-1.1 1.8-2.3v-1.4l1.1-.5c.4-.2.5-.6.3-.9l-1.4-2.4C18.3 5.5 15.4 3 12 3Z"/><path d="M9 21h6"/></svg><span>Anatomia</span></button>
+        <button class="rail-btn" data-tab="cirurgia" title="Incisões, dissecção, ressecção, retalhos locais, mandíbula, fíbula e medições."><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 21 14.5 9.5"/><path d="M14.5 9.5 19 5c1.1-1.1 2.6-.1 2 1.3L18 13l-3.5-3.5Z"/><path d="M6 18l2 2"/></svg><span>Cirurgia</span></button>
+        <button class="rail-btn" data-tab="oncologia" title="Tumor, margens, ressecção em bloco, esvaziamento cervical e via aérea."><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="5"/><circle cx="12" cy="12" r="1.5"/></svg><span>Oncologia</span></button>
+        <button class="rail-btn" data-tab="reconstrucao" title="Análise do defeito, escolha do retalho, arco de rotação e vasos recetores."><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 3h6v4a2 2 0 1 0 0 4v4h-4a2 2 0 1 0-4 0H3V9h4a2 2 0 1 0 0-4H3"/><path d="M15 15h6V9"/></svg><span>Reconstrução</span></button>
+        <button class="rail-btn" data-tab="bloco" title="Plano no bloco operatório, realidade aumentada, navegação e explicação ao doente."><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="4" width="20" height="13" rx="2"/><path d="M8 21h8"/><circle cx="12" cy="10.5" r="2.5"/></svg><span>Bloco &amp; doente</span></button>
+      </nav>
       <aside id="sidebar">
-        <header class="brand">
-          <h1>SurgiPlan</h1>
-          <span class="tag">Cabeça e pescoço · protótipo</span>
-        </header>
+        <div class="panel-head"><div><h1 id="panel-title">Exame</h1><p id="panel-sub" class="muted small"></p></div><button class="icon-btn" id="panel-collapse" title="Esconder o painel (mais espaço para o 3D)"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m15 18-6-6 6-6"/></svg></button></div>
+        <div id="empty-tab" class="empty-state hidden">
+          <p><b>Ainda não há exame aberto.</b></p>
+          <p class="muted small">Abra a TAC ou a RM do doente (ou a demonstração) para usar esta etapa.</p>
+          <button class="btn primary" id="empty-open">Ir para Exame</button>
+        </div>
 
-        <section>
-          <h2>1 · Dados de imagem</h2>
+        <section class="card" data-tab="exame" data-noexam>
+          <h2>Dados de imagem</h2>
           <div class="row">
             <label class="btn primary" title="Escolher a pasta com a série DICOM">
               Abrir pasta DICOM
@@ -76,8 +102,8 @@
           <p id="vol-info" class="muted">Arraste para aqui uma pasta DICOM (TAC ou RM), ou carregue o fantoma.</p>
         </section>
 
-        <section>
-          <h2>2 · Segmentação por planos</h2>
+        <section class="card" data-tab="exame">
+          <h2>Segmentação por planos</h2>
           <div class="grid2" id="seg-params">
             <label>Limiar corpo/ar <input type="number" id="p-body" step="10" /></label>
             <label>Osso ≥ <input type="number" id="p-bone" step="10" /></label>
@@ -91,8 +117,8 @@
           <p class="muted small" id="seg-hint"></p>
         </section>
 
-        <section>
-          <h2>3 · Camadas anatómicas</h2>
+        <section class="card" data-tab="anatomia">
+          <h2>Camadas anatómicas</h2>
           <div id="layers"></div>
           <div class="row">
             <button class="btn" id="btn-stl-all" disabled>STL (visíveis)</button>
@@ -100,8 +126,8 @@
           </div>
         </section>
 
-        <section>
-          <h2>4 · Estruturas anatómicas</h2>
+        <section class="card" data-tab="anatomia">
+          <h2>Estruturas anatómicas</h2>
           <div class="row">
             <label class="btn" title="Máscaras NIfTI (.nii/.nii.gz), ex.: saída do TotalSegmentator — uma estrutura por ficheiro, ou um mapa multi-etiqueta">
               Importar NIfTI…
@@ -149,7 +175,7 @@
           <div id="structs"></div>
         </section>
 
-        <section>
+        <section class="card" data-tab="oncologia">
           <h2>Via aérea e traqueotomia</h2>
           <p class="muted small">Medidas da TAC para a anestesia e o planeamento de traqueotomia/cricotirotomia: área mínima e estreitamento, subglote, membrana cricotiroideia, profundidade pele–traqueia, istmo da tiroide, tronco braquiocefálico alto, distância tumor–via aérea. Use a IA antes (ossos e vasos, craniofacial, grandes vasos, clavículas) para obter os marcos.</p>
           <button class="btn primary wide" id="aw-run">Analisar via aérea</button>
@@ -173,7 +199,7 @@
           </details>
         </section>
 
-        <section>
+        <section class="card" data-tab="exame">
           <h2>Fusão de imagem e radioterapia</h2>
           <p class="muted small">Junte uma RM, PET ou outra TAC (ex.: TAC de planeamento da radioterapia) à TAC principal e importe a dose (RTDOSE). PET/TC do mesmo aparelho ficam alinhadas pelo referencial DICOM; nas outras o registo é automático (informação mútua) e ajustável.</p>
           <div class="row">
@@ -231,7 +257,7 @@
           </div>
         </section>
 
-        <section>
+        <section class="card" data-tab="oncologia">
           <h2>Tumor e oncologia</h2>
           <p class="muted small">Contorne o tumor nas vistas 2D com o pincel (ou use o crescimento de região), defina a margem e simule a ressecção em bloco. Mede a relação com a mandíbula e cria o mapa de níveis do esvaziamento e os trajetos estimados dos nervos.</p>
           <div class="grid2">
@@ -261,7 +287,7 @@
           <div id="on-report" class="small"></div>
         </section>
 
-        <section>
+        <section class="card" data-tab="reconstrucao">
           <h2>Reconstrução</h2>
           <p class="muted small">Analisa o defeito das ressecções simuladas, sugere a reconstrução, mede a distância aos vasos recetores e avalia o arco de rotação dos retalhos pediculados (geodésica sobre a pele a partir do pivô).</p>
           <div class="row">
@@ -299,13 +325,13 @@
           </div>
         </section>
 
-        <section>
-          <h2>5 · Planos de corte</h2>
+        <section class="card" data-tab="anatomia">
+          <h2>Planos de corte</h2>
           <div id="clips"></div>
         </section>
 
-        <section>
-          <h2>6 · Simulação cirúrgica</h2>
+        <section class="card" data-tab="cirurgia">
+          <h2>Simulação cirúrgica</h2>
           <div class="modes" id="modes">
             <button data-mode="navigate" class="mode active" title="Rodar / zoom; clique para posicionar os cortes 2D">Navegar</button>
             <button data-mode="incision" class="mode" title="Clique na pele para traçar a incisão">Incisão</button>
@@ -438,14 +464,12 @@
             <button class="btn" id="btn-cancel" disabled>Cancelar</button>
           </div>
           <div class="row">
-            <button class="btn" id="btn-undo" disabled>↶ Desfazer</button>
-            <button class="btn" id="btn-redo" disabled>↷ Refazer</button>
             <button class="btn" id="btn-reset" disabled>Repor</button>
           </div>
           <p id="tool-info" class="info"></p>
         </section>
 
-        <section>
+        <section class="card" data-tab="exame" data-noexam>
           <h2>Integração hospitalar</h2>
           <p class="muted small">PACS por DICOMweb (pesquisar, abrir e enviar), exportação DICOM SEG e RTSTRUCT (abre no PACS, na radioterapia e na navegação) e relatório para a consulta de grupo.</p>
           <details class="ai">
@@ -468,7 +492,7 @@
           <button class="btn primary wide" id="hp-report">Relatório (imprimir / PDF)</button>
         </section>
 
-        <section>
+        <section class="card" data-tab="bloco">
           <h2>Bloco operatório e doente</h2>
           <p class="muted small">Plano passo a passo no bloco (pedal/apresentador: PageDown/PageUp), realidade aumentada com a câmara do tablet ou em WebXR, registo para o sistema de navegação e uma vista simples para explicar a cirurgia ao doente.</p>
           <div class="row">
@@ -490,7 +514,7 @@
           </details>
         </section>
 
-        <section>
+        <section class="card" data-tab="cirurgia">
           <h2>Registo do plano</h2>
           <ol id="log" class="log"></ol>
         </section>
@@ -547,16 +571,53 @@
           <span id="cine-spp" class="small muted"></span>
           <button class="btn" id="cine-save">Guardar imagem</button>
         </div>
-        <div id="orient"></div>
         <div id="flap-legend" class="hidden">
           <div class="bar"></div>
           <div class="ticks"><span>compressão</span><span>0 %</span><span>10 %</span><span>≥ 25 %</span></div>
           <div class="muted small">estiramento da pele</div>
         </div>
+        <div id="welcome">
+          <div class="wl-card">
+            <div class="wl-logo"><svg viewBox="0 0 32 32" aria-hidden="true"><defs><linearGradient id="lg" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#5ec8ff"/><stop offset="1" stop-color="#2dd4bf"/></linearGradient></defs><rect x="1" y="1" width="30" height="30" rx="8" fill="url(#lg)"/><path d="M16 7c-4.4 0-7.5 3.3-7.5 7.6 0 2.6 1.1 4.4 2.6 5.7V24a1 1 0 0 0 1 1h7.8a1 1 0 0 0 1-1v-2.2c1.2-.3 2.1-1.3 2.1-2.6v-1.6l1.3-.6c.4-.2.5-.6.3-1l-1.6-2.8C22.8 9.8 19.8 7 16 7Z" fill="none" stroke="#06202b" stroke-width="1.8" stroke-linejoin="round"/><path d="M13 14.5h5M15.5 12v5" stroke="#06202b" stroke-width="1.8" stroke-linecap="round"/></svg></div>
+            <h2>Planeamento cirúrgico de cabeça e pescoço</h2>
+            <p class="wl-lead">Abra a TAC ou a RM do doente para criar o modelo 3D com pele, gordura, músculo, osso e via aérea.</p>
+            <button class="wl-main" data-click="in-dir"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v1H3Z"/><path d="M3 10h18l-1.6 7.4A2 2 0 0 1 17.4 19H5a2 2 0 0 1-2-2Z"/></svg><span><b>Abrir pasta DICOM</b><small>Recomendado — CD do exame ou exportação do PACS</small></span></button>
+            <div class="wl-grid">
+              <button data-click="in-files"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 3H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9Z"/><path d="M14 3v6h6"/></svg><span>Ficheiros DICOM</span></button>
+              <button data-action="pacs"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><ellipse cx="12" cy="6" rx="8" ry="3"/><path d="M4 6v6c0 1.7 3.6 3 8 3s8-1.3 8-3V6M4 12v6c0 1.7 3.6 3 8 3s8-1.3 8-3v-6"/></svg><span>PACS do hospital</span></button>
+              <button data-click="in-images"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="9" cy="10" r="2"/><path d="m21 16-5-5-9 9"/></svg><span>Imagens JPEG/PNG<small>aproximado</small></span></button>
+              <button data-click="btn-phantom"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3c-3.9 0-6.6 2.9-6.6 6.7 0 2.3 1 3.9 2.3 5V18a1 1 0 0 0 1 1h6.8a1 1 0 0 0 1-1v-1.9c1-.3 1.8-1.1 1.8-2.3v-1.4l1.1-.5c.4-.2.5-.6.3-.9l-1.4-2.4C18.3 5.5 15.4 3 12 3Z"/><path d="M3 3l18 18" opacity="0"/></svg><span>Demonstração<small>fantoma sintético</small></span></button>
+            </div>
+            <p class="wl-drop">ou arraste a pasta do exame para esta janela</p>
+            <ol class="wl-steps">
+              <li><b>1</b>Exame</li><li><b>2</b>Anatomia</li><li><b>3</b>Cirurgia</li><li><b>4</b>Reconstrução</li><li><b>5</b>Bloco &amp; doente</li>
+            </ol>
+            <p class="wl-legal">Protótipo de investigação — não é um dispositivo médico certificado. Os dados ficam no seu computador.</p>
+          </div>
+        </div>
+        <div id="statusbar"><span id="orient"></span><span id="st-mode"></span><span id="st-vol"></span></div>
+        <div id="help-pop" class="hidden">
+          <div class="hp-head"><b>Ajuda rápida</b><button class="icon-btn" id="help-close" title="Fechar">✕</button></div>
+          <ol class="hp-flow">
+            <li><b>Exame</b> — abra o DICOM; os tecidos são separados automaticamente (pode usar a IA para estruturas).</li>
+            <li><b>Anatomia</b> — mostre/oculte camadas e estruturas; use planos de corte.</li>
+            <li><b>Cirurgia</b> — escolha uma ferramenta e clique no modelo; Enter aplica, Esc cancela.</li>
+            <li><b>Oncologia / Reconstrução</b> — tumor, margens, esvaziamento, retalhos.</li>
+            <li><b>Bloco &amp; doente</b> — passo a passo no bloco, realidade aumentada, explicação ao doente.</li>
+          </ol>
+          <table class="tbl keys">
+            <tr><td>Rodar / deslocar / zoom</td><td>botão esquerdo / direito / roda</td></tr>
+            <tr><td>Aplicar · cancelar · último ponto</td><td>Enter · Esc · Backspace</td></tr>
+            <tr><td>Desfazer · refazer</td><td>Ctrl+Z · Ctrl+Y</td></tr>
+            <tr><td>Bloco: passo seguinte</td><td>→ / PageDown (pedal)</td></tr>
+            <tr><td>Mostrar/esconder painel</td><td>clicar outra vez na etapa ativa</td></tr>
+          </table>
+        </div>
         <div id="drop-hint" class="hidden">Largue a pasta DICOM aqui</div>
       </main>
 
       <aside id="slices">
+        <div class="slices-head"><b>Vistas 2D</b><span class="muted small">clique para posicionar</span></div>
         <div class="row">
           <span class="lbl">Janela</span>
           <select id="sel-wl"></select>

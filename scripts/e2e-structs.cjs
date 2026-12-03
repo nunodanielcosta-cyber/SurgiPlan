@@ -8,7 +8,7 @@ const out = process.argv[2];
   const errors = [];
   page.on('pageerror', (e) => errors.push(e.message));
   page.on('console', (m) => { if (m.type() === 'error') errors.push(m.text()); });
-  await page.goto('http://localhost:4173/?demo');
+  await page.goto('http://localhost:4173/?demo&todas');
   const idle = () => page.waitForFunction(() => document.getElementById('busy').classList.contains('hidden'), null, { timeout: 120000 });
   await page.waitForFunction(() => { const s = window.surgiplan?.state; return s && s.labels && s.crit && document.getElementById('busy').classList.contains('hidden'); }, null, { timeout: 180000 });
   console.log('structs:', await page.evaluate(() => window.surgiplan.state.structDefs.map(d => d.name + (d.critical ? '⚠' : '')).join(', ')));

@@ -10,7 +10,7 @@ const [dir, modelsDir, out, idsArg, z0, z1] = process.argv.slice(2);
   page.on('pageerror', (e) => errors.push(e.message));
   const t = Date.now();
   const log = (...a) => console.log(`[${Math.round((Date.now() - t) / 1000)} s]`, ...a);
-  await page.goto('http://localhost:4173/');
+  await page.goto('http://localhost:4173/?todas');
   await page.setInputFiles('#in-files', fs.readdirSync(dir).map((f) => path.join(dir, f)));
   await page.waitForFunction(() => { const s = window.surgiplan?.state; return s && s.labels && document.getElementById('busy').classList.contains('hidden') && window.surgiplan.viewer.patient.children.filter(c=>c.isMesh).length >= 4; }, null, { timeout: 600000 });
   log('TAC carregada');

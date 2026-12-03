@@ -11,7 +11,7 @@ const out = process.argv[2];
   page.on('console', (m) => { if (m.type() === 'error') errors.push(m.text()); });
   const ready = () => page.waitForFunction(() => { const s = window.surgiplan?.state; return s && s.labels && s.crit && document.getElementById('busy').classList.contains('hidden'); }, null, { timeout: 240000 });
   const idle = () => page.waitForFunction(() => document.getElementById('busy').classList.contains('hidden'), null, { timeout: 240000 });
-  await page.goto('http://localhost:4173/?demo');
+  await page.goto('http://localhost:4173/?demo&todas');
   await ready();
   console.log('isolated', await page.evaluate(() => crossOriginIsolated));
   await page.click('button[data-mode="mandible"]');
@@ -56,7 +56,7 @@ const out = process.argv[2];
   await p2.saveAs(out + '/plano-img.surgiplan'); await idle();
   console.log('plan sizes', fs.statSync(out + '/plano.surgiplan').size, fs.statSync(out + '/plano-img.surgiplan').size);
   // reabrir com imagem numa página nova (sem DICOM)
-  await page.goto('http://localhost:4173/');
+  await page.goto('http://localhost:4173/?todas');
   await page.setInputFiles('#in-plan', out + '/plano-img.surgiplan');
   await page.waitForFunction(() => document.getElementById('toast').textContent.includes('Plano aberto') || document.getElementById('toast').textContent.includes('Não foi'), null, { timeout: 300000 });
   await idle(); await page.waitForTimeout(800);

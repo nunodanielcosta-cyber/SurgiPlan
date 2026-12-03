@@ -8,7 +8,7 @@ const out = process.argv[2] || '.';
   const errors = [];
   page.on('pageerror', (e) => errors.push('pageerror ' + e.message));
   page.on('console', (m) => { if (m.type() === 'error') errors.push('console ' + m.text()); });
-  await page.goto('http://localhost:4173/?demo');
+  await page.goto('http://localhost:4173/?demo&todas');
   const t0 = Date.now();
   await page.waitForFunction(() => {
     const s = window.surgiplan?.state;

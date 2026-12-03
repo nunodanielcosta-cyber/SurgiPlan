@@ -8,7 +8,7 @@ const [dir, out] = [process.argv[2], process.argv[3]];
   const errors = [];
   page.on('pageerror', (e) => errors.push(e.message));
   page.on('console', (m) => { if (m.type() === 'error') errors.push(m.text()); });
-  await page.goto('http://localhost:4173/');
+  await page.goto('http://localhost:4173/?todas');
   const files = fs.readdirSync(dir).map((f) => path.join(dir, f));
   const t0 = Date.now();
   await page.setInputFiles('#in-files', files);

@@ -9,7 +9,7 @@ const out = process.argv[2];
   const errors = [];
   page.on('pageerror', (e) => errors.push(e.message));
   page.on('console', (m) => { if (m.type() === 'error') errors.push(m.text()); });
-  await page.goto('http://localhost:4173/?demo');
+  await page.goto('http://localhost:4173/?demo&todas');
   await page.waitForFunction(() => { const s = window.surgiplan?.state; return s && s.labels && s.crit && document.getElementById('busy').classList.contains('hidden'); }, null, { timeout: 240000 });
   await page.click('#aw-run');
   await page.waitForTimeout(800);

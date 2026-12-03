@@ -34,7 +34,7 @@ const [dir, out] = [process.argv[2], process.argv[3]];
     }
     return route.fulfill({ status: 404, headers: cors, body: '' });
   });
-  await page.goto('http://localhost:4173/');
+  await page.goto('http://localhost:4173/?todas');
   const idle = (t = 400000) => page.waitForFunction(() => { const s = window.surgiplan?.state; return s && s.labels && document.getElementById('busy').classList.contains('hidden'); }, null, { timeout: t });
   await page.click('details:has(#hp-url) summary');
   await page.fill('#hp-url', 'https://pacs.test/dicom-web');

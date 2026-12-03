@@ -9,7 +9,7 @@ const [jdir, ddir, out, px, sl] = process.argv.slice(2);
   const errors = [];
   page.on('pageerror', (e) => errors.push(e.message));
   page.on('console', (m) => { if (m.type() === 'error') errors.push(m.text()); });
-  await page.goto('http://localhost:4173/');
+  await page.goto('http://localhost:4173/?todas');
   const idle = () => page.waitForFunction(() => { const s = window.surgiplan?.state; return s && s.labels && document.getElementById('busy').classList.contains('hidden'); }, null, { timeout: 400000 });
   const summary = () => page.evaluate(() => {
     const s = window.surgiplan.state, v = s.volume, c = [0, 0, 0, 0, 0, 0, 0];

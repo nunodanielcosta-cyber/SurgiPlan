@@ -8,7 +8,7 @@ const [dir, model, out] = process.argv.slice(2);
   const errors = [];
   page.on('pageerror', (e) => errors.push(e.message));
   page.on('console', (m) => { if (m.type() === 'error') errors.push(m.text()); });
-  await page.goto('http://localhost:4173/');
+  await page.goto('http://localhost:4173/?todas');
   await page.setInputFiles('#in-files', fs.readdirSync(dir).map((f) => path.join(dir, f)));
   await page.waitForFunction(() => { const s = window.surgiplan?.state; return s && s.labels && document.getElementById('busy').classList.contains('hidden') && window.surgiplan.viewer.patient.children.filter(c=>c.isMesh).length >= 4; }, null, { timeout: 600000 });
   await page.click('#ai-panel summary');

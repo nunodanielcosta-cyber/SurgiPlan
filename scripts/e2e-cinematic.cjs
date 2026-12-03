@@ -10,7 +10,7 @@ const SPP = Number(sppArg) || 8;
   const errors = [];
   page.on('pageerror', (e) => errors.push(e.message));
   page.on('console', (m) => { if (m.type() === 'error' || /THREE\.|GL_INVALID|shader/i.test(m.text())) errors.push(m.text()); });
-  await page.goto('http://localhost:4173/');
+  await page.goto('http://localhost:4173/?todas');
   const idle = (t = 400000) => page.waitForFunction(() => { const s = window.surgiplan?.state; return s && s.labels && document.getElementById('busy').classList.contains('hidden'); }, null, { timeout: t });
   if (dir === 'fantoma') await page.click('text=Carregar fantoma de demonstração');
   else await page.setInputFiles('#in-files', fs.readdirSync(dir).map((f) => path.join(dir, f)));

@@ -10,7 +10,7 @@ const list = (d) => fs.readdirSync(d).map((f) => path.join(d, f));
   const errors = [];
   page.on('pageerror', (e) => errors.push(e.message));
   page.on('console', (m) => { if (m.type() === 'error') errors.push(m.text()); });
-  await page.goto('http://localhost:4173/');
+  await page.goto('http://localhost:4173/?todas');
   const idle = (t = 400000) => page.waitForFunction(() => { const s = window.surgiplan?.state; return s && s.labels && document.getElementById('busy').classList.contains('hidden'); }, null, { timeout: t });
   await page.setInputFiles('#in-files', list(dir));
   await idle();

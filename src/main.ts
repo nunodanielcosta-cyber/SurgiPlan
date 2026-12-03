@@ -25,6 +25,7 @@ import { OrTool } from './ui/orTool';
 import { FusionTool } from './ui/fusionTool';
 import { ImageImport, isImageFile } from './ui/imageImport';
 import { adaptSegParams } from './core/imageStack';
+import { initShell, setCase, setDone, setModeHint, showTab } from './ui/shell';
 import { buildVolumeFromSlices } from './core/dicom';
 import type { SeriesRefs } from './core/dicom';
 import { labelAt as aiLabelAt, type ModelGrid } from './ai/preprocess';
@@ -612,7 +613,10 @@ async function loadPhantom() {
 async function readFiles(files: File[]) {
   if (!files.length) return;
   // só imagens comuns (JPEG/PNG…): importação como pilha de cortes, com geometria indicada pelo utilizador
-  if (files.every(isImageFile)) return imageImport.open(files);
+  if (files.every(isImageFile)) {
+    showTab('exame');
+    return imageImport.open(files);
+  }
   setBusy(1, `A ler ${files.length} ficheiros…`);
   try {
     state.files = await Promise.all(files.map((f) => f.arrayBuffer()));
@@ -650,7 +654,16 @@ async function loadDicom(seriesUID?: string) {
 async function setVolume(vol: Volume, structs?: Uint8Array, nonDicom = false) {
   state.volume = vol;
   // também ao reabrir um plano guardado com a imagem
-  $('nondicom-banner').classList.toggle('hidden', !(nonDicom || /não DICOM/.test(vol.description)));
+  const isNonDicom = nonDicom || /não DICOM/.test(vol.description);
+  $('nondicom-banner').classList.toggle('hidden', !isNonDicom);
+  {
+    const ext0 = vol.dims.map((d, a) => (d - 1) * vol.spacing[a]);
+    setCase({
+      name: vol.description || 'Exame',
+      detail: `${vol.modality === 'CT' ? 'TAC' : vol.modality === 'MR' ? 'RM' : vol.modality} · ${ext0.map((e) => fmt(e, 0)).join(' × ')} mm · voxel ${fmt(vol.spacing[0], 2)} mm`,
+      kind: isNonDicom ? 'nondicom' : /fantoma/i.test(vol.description) ? 'demo' : 'dicom',
+    });
+  }
   state.refs = null;
   state.landmarks = [];
   state.structs = structs ?? new Uint8Array(vol.data.length);
@@ -1398,6 +1411,7 @@ function setMode(m: Mode) {
   document.querySelectorAll<HTMLButtonElement>('.mode').forEach((b) => b.classList.toggle('active', b.dataset.mode === m));
   document.querySelectorAll<HTMLElement>('.tool').forEach((t) => t.classList.toggle('hidden', t.dataset.tool !== m));
   $('viewport').classList.toggle('picking', m !== 'navigate' && m !== 'grow');
+  setModeHint(m);
   $('slices').classList.toggle('seeding', m === 'grow' || m === 'brush');
   if (m !== 'brush') oncologyTool.stopBrush();
   updateToolUI();
@@ -1655,6 +1669,12 @@ function resetAll() {
 }
 
 function renderLog() {
+  setDone({
+    exame: !!state.labels,
+    anatomia: state.structDefs.length > 0,
+    cirurgia: state.history.some((h) => !h.undone),
+    oncologia: state.structDefs.some((d) => /tumor/i.test(d.name)),
+  });
   const el = $('log');
   el.innerHTML = '';
   for (const n of state.notes) {
@@ -1916,7 +1936,8 @@ vp.addEventListener('drop', async (e) => {
   readFiles(files).catch((er) => toast(er.message));
 });
 
-$('orient').textContent = 'Vista de frente: esquerda do doente à direita do ecrã · S = cima';
+$('orient').textContent = 'Frente: esq. do doente à dta. do ecrã · S ↑';
+initShell();
 
 viewer.setPalette(state.defs);
 renderLayers();
