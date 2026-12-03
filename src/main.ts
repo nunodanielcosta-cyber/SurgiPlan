@@ -21,6 +21,7 @@ import { AirwayTool } from './ui/airwayTool';
 import { OncologyTool } from './ui/oncologyTool';
 import { ReconTool } from './ui/reconTool';
 import { HospitalTool } from './ui/hospitalTool';
+import { OrTool } from './ui/orTool';
 import type { SeriesRefs } from './core/dicom';
 import { labelAt as aiLabelAt, type ModelGrid } from './ai/preprocess';
 import type { ModelManifest } from './ai/manifest';
@@ -84,7 +85,7 @@ function call<T extends WorkerResponse['type']>(
 }
 
 // ---------------------------------------------------------------- estado
-type Mode = 'navigate' | 'incision' | 'region' | 'measure' | 'grow' | 'flap' | 'fibula' | 'mandible' | 'brush' | 'pivot';
+type Mode = 'navigate' | 'incision' | 'region' | 'measure' | 'grow' | 'flap' | 'fibula' | 'mandible' | 'brush' | 'pivot' | 'landmark';
 interface HistoryEntry {
   diff: Diff;
   text: string;
@@ -123,6 +124,8 @@ const state = {
   seed: null as Vec3 | null,
   /** identificadores DICOM da série carregada (para SEG/RTSTRUCT/PACS) */
   refs: null as SeriesRefs | null,
+  /** pontos de referência no modelo (RA / navegação) */
+  landmarks: [] as { name: string; p: Vec3 }[],
 };
 
 const STRUCT_MESH_OFFSET = 1000;
@@ -490,6 +493,39 @@ const hospitalTool = new HospitalTool({
 });
 void hospitalTool;
 
+const LANDMARK_NAMES = ['Násio', 'Ponta do nariz', 'Mento', 'Trago dto.', 'Trago esq.', 'Canto lateral dto.', 'Canto lateral esq.', 'Comissura labial dta.', 'Comissura labial esq.', 'Glabela'];
+function renderLandmarkCount() {
+  const el = document.getElementById('nav-lm-count');
+  if (el) el.textContent = state.landmarks.length ? `${state.landmarks.length} ponto(s)` : '';
+}
+const orTool = new OrTool({
+  viewer,
+  steps: () => state.history.map((h) => ({ text: h.text, undone: h.undone })),
+  notes: () => state.notes,
+  activeCount: () => state.history.filter((h) => !h.undone).length,
+  undo: () => undo(),
+  redo: () => redo(),
+  landmarks: () => state.landmarks,
+  clearLandmarks: () => {
+    state.landmarks = [];
+    renderLandmarkCount();
+    drawOverlay();
+  },
+  setLandmarkMode: (on) => setMode(on ? 'landmark' : 'navigate'),
+  patientName: () => (state.refs?.study.patientName ?? '').replace(/\^/g, ' '),
+  toast: (m, ok) => toast(m, ok),
+  redraw: () => drawOverlay(),
+});
+$('nav-lm').onclick = () => {
+  setMode('landmark');
+  toast('Clique no modelo os pontos de referência, pela ordem em que os vai adquirir.', true);
+};
+$('nav-lm-clear').onclick = () => {
+  state.landmarks = [];
+  renderLandmarkCount();
+  drawOverlay();
+};
+
 const fibulaTool = new FibulaTool({
   viewer,
   toast: (m, ok) => toast(m, ok),
@@ -557,6 +593,7 @@ async function loadDicom(seriesUID?: string) {
 async function setVolume(vol: Volume, structs?: Uint8Array) {
   state.volume = vol;
   state.refs = null;
+  state.landmarks = [];
   state.structs = structs ?? new Uint8Array(vol.data.length);
   state.structDefs = structs
     ? PHANTOM_STRUCTURES.map((p, i) => ({
@@ -974,6 +1011,7 @@ async function savePlan() {
       airwayOutcome: airwayTool.outcome(),
       airwayAnalysed: !!airwayTool.report,
       refs: state.refs,
+      landmarks: state.landmarks,
     };
     const blocks: Record<string, Uint8Array | Int32Array | Int16Array | Float32Array> = { labels: rleEncode(state.labels) };
     if (state.structs) blocks.structs = rleEncode(state.structs);
@@ -1065,6 +1103,8 @@ async function openPlan(file: File) {
     }
     if (meta.mandible) await mandibleTool.restore(meta.mandible);
     if (meta.refs && !state.refs) state.refs = meta.refs;
+    state.landmarks = meta.landmarks ?? [];
+    renderLandmarkCount();
     airwayTool.setOutcome(meta.airwayOutcome);
     airwayTool.report = null;
     if (meta.airwayAnalysed) airwayTool.run();
@@ -1325,6 +1365,7 @@ function updateToolUI() {
   }
   if (state.mode === 'region') info = n ? `${n} pontos · área ≈ ${fmt(contourArea(state.points) / 100, 2)} cm²` : 'Clique na superfície para contornar a região.';
   if (state.mode === 'measure') info = n === 1 ? 'Clique no segundo ponto.' : state.measurements.length ? `Última medição: ${fmt(length(sub(state.measurements.at(-1)!.b, state.measurements.at(-1)!.a)))} mm` : '';
+  if (state.mode === 'landmark') info = `Clique no modelo o ponto ${state.landmarks.length + 1} (${LANDMARK_NAMES[state.landmarks.length] ?? 'livre'}). Navegar = terminar.`;
   if (state.mode === 'pivot') info = 'Clique na pele no local do pivô do retalho.';
   if (state.mode === 'brush') info = 'Pincel: clique/arraste nas vistas 2D para contornar o tumor (ou outra estrutura). Navegar = terminar.';
   if (state.mode === 'navigate') info = 'Arraste para rodar, roda do rato para zoom, botão direito para deslocar. Clique na superfície para posicionar os cortes 2D.';
@@ -1371,6 +1412,10 @@ function drawOverlay() {
     viewer.addPoints(state.points.map((p) => p.p), state.mode === 'region' ? 0x4fe3ff : 0xff4fd8);
   }
   // via aérea: membrana cricotiroideia e local de traqueotomia
+  state.landmarks.forEach((l, i) => {
+    viewer.addPoints([l.p], 0x22d3ee, 1.8);
+    viewer.addLabel([l.p[0], l.p[1] - 8, l.p[2]], `${i + 1} ${l.name}`, '#22d3ee');
+  });
   for (const o of reconTool.overlay()) {
     if (o.pts.length === 1) viewer.addPoints(o.pts, o.color, 2.2);
     else viewer.addPolyline(o.pts, o.color);
@@ -1585,6 +1630,12 @@ canvas3d.addEventListener('pointerup', (e) => {
     setCursor(ijk);
     return;
   }
+  if (state.mode === 'landmark') {
+    state.landmarks.push({ name: LANDMARK_NAMES[state.landmarks.length] ?? `Ponto ${state.landmarks.length + 1}`, p: hit.p });
+    renderLandmarkCount();
+    drawOverlay();
+    return;
+  }
   if (state.mode === 'pivot') {
     reconTool.setPivot(hit.p);
     setMode('navigate');
@@ -1751,7 +1802,7 @@ renderLog();
 setMode('navigate');
 
 // API mínima para testes automáticos
-(window as any).surgiplan = { aiTool, state, viewer, loadPhantom, applyTool, setMode, undo, raymarch, editCtx, slicePick, flapTool, fibulaTool, oncologyTool, addStructure, reconTool };
+(window as any).surgiplan = { aiTool, state, viewer, loadPhantom, applyTool, setMode, undo, raymarch, editCtx, slicePick, flapTool, fibulaTool, oncologyTool, addStructure, reconTool, orTool };
 
 // arranque automático com o fantoma (?demo)
 if (new URLSearchParams(location.search).has('demo')) loadPhantom().catch((e) => toast(e.message));

@@ -174,3 +174,37 @@ ol.sug li { margin: 2px 0; }
 .pacs-row { padding: 6px; border: 1px solid var(--line); border-radius: 6px; margin: 4px 0; cursor: pointer; }
 .pacs-row .series { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 4px; }
 .grid2 input[type='password'] { width: 100%; min-width: 0; background: var(--panel-2); border: 1px solid var(--line); border-radius: 5px; padding: 4px 6px; color: var(--text); }
+/* modos bloco / doente / RA */
+.mode-bar { display: none; }
+body.or-mode #app, body.patient-mode #app, body.ar-mode #app { grid-template-columns: 1fr; }
+body.or-mode #sidebar, body.or-mode #slices, body.patient-mode #sidebar, body.patient-mode #slices, body.ar-mode #sidebar, body.ar-mode #slices { display: none; }
+body.or-mode #or-bar, body.patient-mode #pv-bar, body.ar-mode #ar-bar { display: block; }
+#or-bar { position: absolute; left: 16px; top: 16px; bottom: 16px; width: 420px; background: rgba(12, 15, 20, 0.88); border: 1px solid var(--line); border-radius: 10px; padding: 14px; overflow: auto; font-size: 18px; z-index: 5; }
+#or-bar .or-head { display: flex; justify-content: space-between; align-items: center; gap: 8px; margin-bottom: 10px; }
+#or-bar .btn { font-size: 16px; padding: 8px 12px; margin-left: 4px; }
+#or-text { font-size: 22px; line-height: 1.35; margin-bottom: 14px; }
+#or-list { font-size: 14px; color: var(--muted); padding-left: 20px; }
+#or-list li.done { color: var(--ok); }
+#or-list li.next { color: var(--text); font-weight: 600; }
+#or-list li.note { list-style: circle; }
+#pv-bar { position: absolute; left: 50%; transform: translateX(-50%); bottom: 20px; width: min(760px, calc(100% - 32px)); background: rgba(250, 248, 243, 0.96); color: #222; border-radius: 14px; padding: 16px 20px; z-index: 5; font-size: 18px; }
+#pv-bar h3 { margin: 0 0 6px; font-size: 22px; }
+#pv-bar p { margin: 0 0 12px; line-height: 1.45; }
+#pv-bar .pv-head { display: flex; justify-content: space-between; color: #666; font-size: 14px; }
+#pv-bar .btn { font-size: 16px; padding: 8px 14px; }
+body.patient-mode #view-buttons, body.or-mode #view-buttons { top: 16px; right: 16px; left: auto; transform: none; }
+#ar-video { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; background: #000; display: none; }
+body.ar-mode #ar-video { display: block; }
+#ar-click { position: absolute; inset: 0; display: none; cursor: crosshair; z-index: 3; }
+#ar-click.active { display: block; }
+#ar-marks { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; display: none; z-index: 4; }
+body.ar-mode #ar-marks { display: block; }
+#ar-marks circle { fill: none; stroke: #22d3ee; stroke-width: 2; }
+#ar-marks text { fill: #22d3ee; font: 600 14px system-ui; }
+#ar-bar { position: absolute; left: 12px; right: 12px; bottom: 12px; background: rgba(12, 15, 20, 0.85); border: 1px solid var(--line); border-radius: 10px; padding: 8px; z-index: 5; }
+#ar-bar .btn { margin: 2px; }
+#ar-bar #ar-status { display: block; margin: 0 4px 6px; }
+#nav-pts { width: 100%; background: var(--panel-2); color: var(--text); border: 1px solid var(--line); border-radius: 5px; font: 12px ui-monospace, monospace; }
+pre.mat { font-size: 11px; background: var(--panel-2); padding: 6px; border-radius: 5px; overflow: auto; }
+#pv-bar .btn { background: #e7e2d6; color: #222; border: 1px solid #cfc8b8; }
+#pv-bar .btn.primary { background: #1f6feb; color: #fff; border-color: #1f6feb; }

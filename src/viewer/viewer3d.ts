@@ -36,7 +36,7 @@ export class Viewer3D {
   private vertexLabels = new Map<number, Uint8Array>();
 
   constructor(private container: HTMLElement) {
-    this.renderer = new THREE.WebGLRenderer({ antialias: true, preserveDrawingBuffer: true });
+    this.renderer = new THREE.WebGLRenderer({ antialias: true, preserveDrawingBuffer: true, alpha: true });
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
     this.renderer.localClippingEnabled = true;
     this.renderer.setClearColor(0x14181f);
@@ -67,7 +67,9 @@ export class Viewer3D {
     this.resize();
     const loop = () => {
       requestAnimationFrame(loop);
-      this.controls.update();
+      if (this.renderer.xr.isPresenting) return;
+      if (this.ext) this.applyExternal();
+      else this.controls.update();
       if (this.needsRender) {
         this.needsRender = false;
         this.renderer.render(this.scene, this.camera);
@@ -438,6 +440,126 @@ export class Viewer3D {
     this.renderer.render(this.scene, this.camera);
     return this.renderer.domElement.toDataURL('image/png');
   }
+
+  // ---------------------------------------------------------------- realidade aumentada
+  private ext: { pose: ExtPose; map: { s: number; ox: number; oy: number } } | null = null;
+  private savedCam: { pos: THREE.Vector3; quat: THREE.Quaternion; up: THREE.Vector3 } | null = null;
+
+  /** Fundo transparente (vídeo da câmara por baixo do modelo). */
+  setTransparent(on: boolean) {
+    this.renderer.setClearColor(0x14181f, on ? 0 : 1);
+    this.needsRender = true;
+  }
+
+  /**
+   * Usa uma câmara calibrada (convenção OpenCV, coordenadas LPS do doente, píxeis do vídeo).
+   * map converte píxeis do vídeo em píxeis do canvas: canvas = s·vídeo + o. null repõe a câmara orbital.
+   */
+  setExternalCamera(pose: ExtPose | null, map?: { s: number; ox: number; oy: number }) {
+    if (pose && map) {
+      if (!this.ext) this.savedCam = { pos: this.camera.position.clone(), quat: this.camera.quaternion.clone(), up: this.camera.up.clone() };
+      this.ext = { pose, map };
+      this.controls.enabled = false;
+    } else if (this.ext) {
+      this.ext = null;
+      this.camera.matrixAutoUpdate = true;
+      if (this.savedCam) {
+        this.camera.position.copy(this.savedCam.pos);
+        this.camera.quaternion.copy(this.savedCam.quat);
+        this.camera.up.copy(this.savedCam.up);
+      }
+      this.controls.enabled = true;
+      this.camera.updateProjectionMatrix();
+    }
+    this.needsRender = true;
+  }
+
+  private applyExternal() {
+    const e = this.ext!;
+    const { pose: p, map } = e;
+    const W = this.container.clientWidth || 1, H = this.container.clientHeight || 1;
+    const fx = p.fx * map.s, fy = p.fy * map.s, cx = p.cx * map.s + map.ox, cy = p.cy * map.s + map.oy;
+    const n = 10, f = 5000;
+    this.camera.projectionMatrix.set(
+      (2 * fx) / W, 0, 1 - (2 * cx) / W, 0,
+      0, (2 * fy) / H, (2 * cy) / H - 1, 0,
+      0, 0, -(f + n) / (f - n), (-2 * f * n) / (f - n),
+      0, 0, -1, 0,
+    );
+    this.camera.projectionMatrixInverse.copy(this.camera.projectionMatrix).invert();
+    const R = p.R, t = p.t;
+    // LPS → câmara OpenCV → câmara OpenGL (y e z invertidos)
+    const V = new THREE.Matrix4().set(R[0], R[1], R[2], t[0], -R[3], -R[4], -R[5], -t[1], -R[6], -R[7], -R[8], -t[2], 0, 0, 0, 1);
+    const viewScene = V.multiply(this.patient.matrix.clone().invert());
+    this.camera.matrixAutoUpdate = false;
+    this.camera.matrix.copy(viewScene.invert());
+    this.camera.matrixWorldNeedsUpdate = true;
+    this.needsRender = true;
+  }
+
+  /** Pose aproximada (OpenCV, LPS) da câmara orbital atual, para iniciar o alinhamento por pontos. */
+  currentPoseCV(map: { s: number; ox: number; oy: number }): ExtPose {
+    this.camera.updateMatrixWorld();
+    const W = this.container.clientWidth || 1, H = this.container.clientHeight || 1;
+    const V = this.camera.matrixWorldInverse.clone().multiply(this.patient.matrix);
+    const m = V.elements; // coluna a coluna
+    const R = [m[0], m[4], m[8], -m[1], -m[5], -m[9], -m[2], -m[6], -m[10]] as ExtPose['R'];
+    const t: [number, number, number] = [m[12], -m[13], -m[14]];
+    const f = H / 2 / Math.tan((this.camera.fov * Math.PI) / 360);
+    return { fx: f / map.s, fy: f / map.s, cx: (W / 2 - map.ox) / map.s, cy: (H / 2 - map.oy) / map.s, R, t, rms: 0 };
+  }
+
+  /** Sessão WebXR imersiva (RA no telemóvel/tablet, RV num capacete): modelo à escala real, 50 cm à frente. */
+  async startXR(mode: 'immersive-ar' | 'immersive-vr'): Promise<void> {
+    const xr = (navigator as any).xr;
+    if (!xr) throw new Error('WebXR não disponível neste navegador.');
+    const session = await xr.requestSession(mode, { optionalFeatures: ['local-floor', 'dom-overlay'], domOverlay: { root: document.body } });
+    const base = this.patient.matrix.clone();
+    const c = this.controls.target.clone();
+    const k = 0.001; // mm → m
+    const place = new THREE.Matrix4()
+      .makeTranslation(0, mode === 'immersive-vr' ? 1.4 : 0, -0.5)
+      .multiply(new THREE.Matrix4().makeScale(k, k, k))
+      .multiply(new THREE.Matrix4().makeTranslation(-c.x, -c.y, -c.z))
+      .multiply(base);
+    this.patient.matrix.copy(place);
+    this.patient.matrixWorldNeedsUpdate = true;
+    const oldNear = this.camera.near;
+    this.camera.near = 0.01;
+    this.renderer.xr.enabled = true;
+    this.renderer.xr.setReferenceSpaceType(mode === 'immersive-vr' ? 'local-floor' : 'local');
+    if (mode === 'immersive-ar') this.setTransparent(true);
+    await this.renderer.xr.setSession(session);
+    this.renderer.setAnimationLoop(() => this.renderer.render(this.scene, this.camera));
+    session.addEventListener('end', () => {
+      this.renderer.setAnimationLoop(null);
+      this.renderer.xr.enabled = false;
+      this.patient.matrix.copy(base);
+      this.patient.matrixWorldNeedsUpdate = true;
+      this.camera.near = oldNear;
+      this.camera.updateProjectionMatrix();
+      this.setTransparent(false);
+      this.resize();
+    });
+  }
+
+  static async xrSupported(mode: 'immersive-ar' | 'immersive-vr'): Promise<boolean> {
+    try {
+      return !!(await (navigator as any).xr?.isSessionSupported(mode));
+    } catch {
+      return false;
+    }
+  }
+}
+
+export interface ExtPose {
+  fx: number;
+  fy: number;
+  cx: number;
+  cy: number;
+  R: [number, number, number, number, number, number, number, number, number];
+  t: [number, number, number];
+  rms: number;
 }
 
 /**

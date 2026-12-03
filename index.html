@@ -384,6 +384,28 @@
         </section>
 
         <section>
+          <h2>Bloco operatório e doente</h2>
+          <p class="muted small">Plano passo a passo no bloco (pedal/apresentador: PageDown/PageUp), realidade aumentada com a câmara do tablet ou em WebXR, registo para o sistema de navegação e uma vista simples para explicar a cirurgia ao doente.</p>
+          <div class="row">
+            <button class="btn primary" id="or-start">Modo bloco</button>
+            <button class="btn" id="pv-start">Vista do doente</button>
+          </div>
+          <div class="row">
+            <button class="btn" id="ar-start">RA com câmara</button>
+            <button class="btn" id="xr-ar">RA imersiva</button>
+            <button class="btn" id="xr-vr">RV</button>
+          </div>
+          <details class="ai">
+            <summary>Registo para navegação (pares de pontos)</summary>
+            <p class="muted small">1) Marque os pontos de referência no modelo ("Pontos no modelo"). 2) Adquira os mesmos pontos com o ponteiro do navegador e cole as coordenadas (uma linha "x y z" por ponto, mesma ordem).</p>
+            <div class="row"><button class="btn" id="nav-lm">Pontos no modelo</button><button class="btn" id="nav-lm-clear">Limpar</button><span class="muted small" id="nav-lm-count"></span></div>
+            <textarea id="nav-pts" rows="5" placeholder="12.1 -84.0 30.5&#10;…"></textarea>
+            <div class="row"><label class="small">FLE (mm) <input type="number" id="nav-fle" value="1" step="0.5" min="0.1" style="width:60px" /></label><button class="btn" id="nav-register">Calcular registo</button></div>
+            <div id="nav-out" class="small"></div>
+          </details>
+        </section>
+
+        <section>
           <h2>Registo do plano</h2>
           <ol id="log" class="log"></ol>
         </section>
@@ -395,7 +417,31 @@
       </aside>
 
       <main id="viewport">
+        <video id="ar-video" playsinline muted></video>
         <div id="three"></div>
+        <div id="ar-click"></div>
+        <svg id="ar-marks"></svg>
+        <div id="ar-bar" class="mode-bar">
+          <span id="ar-status" class="small"></span>
+          <button class="btn" id="ar-lm">Pontos no modelo</button>
+          <button class="btn" id="ar-lm-clear">Limpar</button>
+          <button class="btn" id="ar-pick">Marcar no vídeo</button>
+          <button class="btn primary" id="ar-align">Alinhar</button>
+          <button class="btn" id="ar-unlock">Desbloquear</button>
+          <label class="small">Opacidade <input type="range" id="ar-opacity" min="0.1" max="1" step="0.05" value="0.7" /></label>
+          <button class="btn" id="ar-exit">Sair</button>
+        </div>
+        <div id="or-bar" class="mode-bar">
+          <div class="or-head"><b id="or-count"></b><span><button class="btn" id="or-prev">◀ Anterior</button><button class="btn primary" id="or-next">Seguinte ▶</button><button class="btn" id="or-exit">Sair</button></span></div>
+          <div id="or-text"></div>
+          <ol id="or-list"></ol>
+        </div>
+        <div id="pv-bar" class="mode-bar">
+          <div class="pv-head"><span id="pv-count"></span><button class="btn" id="pv-exit">Sair</button></div>
+          <h3 id="pv-title"></h3>
+          <p id="pv-text"></p>
+          <div class="row"><button class="btn" id="pv-before">Antes</button><button class="btn" id="pv-prev">◀</button><button class="btn primary" id="pv-next">▶</button><button class="btn" id="pv-after">Depois</button><button class="btn" id="pv-leaflet">Folheto</button></div>
+        </div>
         <div id="view-buttons">
           <button data-view="anterior">Anterior</button>
           <button data-view="lateral-d">Lat. dta</button>

@@ -121,6 +121,60 @@ anonimizada do [TCIA](https://www.cancerimagingarchive.net/) (série adquirida e
 convertida para JPEG 2000 para testar os descodificadores). Nota: as séries do TCIA têm a face anonimizada
 ("Clean Pixel Data"), que aparece como um bloco uniforme sobre a face.
 
+### Via aérea e traqueotomia
+
+Relatório para a anestesia e para o planeamento de traqueotomia/cricotirotomia: perfil da área do lúmen ao longo da via
+aérea (seguimento corte a corte), área mínima e estreitamento em relação à traqueia (com aviso de glote em adução),
+subglote, membrana cricotiroideia, local de traqueostomia (profundidade pele–traqueia), istmo da tiroide, tronco
+braquiocefálico alto, distâncias tiromentoniana/hiomentoniana e distância tumor–via aérea. Registo local e anónimo de
+desfechos (Cormack-Lehane, técnica, traqueotomia) com exportação CSV, para no futuro treinar um preditor do serviço.
+
+### Tumor e oncologia
+
+- **Pincel** nas vistas 2D (axial, coronal, sagital) para contornar o tumor (ou corrigir qualquer estrutura).
+- **Margem** (mm) mostrada como camada translúcida e **ressecção em bloco** do tumor + margem (com ou sem osso e pele,
+  preservando as estruturas críticas), com a tabela do que foi removido por estrutura (ex.: % de língua que resta).
+- **Tumor × mandíbula**: distância mínima, área de contacto, altura óssea no local e osso residual numa
+  mandibulectomia marginal.
+- **Níveis do esvaziamento cervical** (IA, IB, IIA, IIB, III, IV, VA, VB, VI) como regiões 3D, por lado.
+- **Trajetos estimados** do nervo espinhal acessório e do ramo marginal mandibular (estruturas críticas).
+
+### Reconstrução
+
+- **Análise do defeito** das ressecções simuladas: volume, pele (área e dimensões), forro mucoso, osso (comprimento
+  do segmento), defeito transfixivo; **sugestões** de reconstrução (livre e pediculada) com justificação.
+- **Vasos recetores**: distância do defeito a cada artéria/veia segmentada e comprimento de pedículo necessário,
+  comparado com o de cada retalho livre (antebraço radial, ALT, fíbula, escápula, crista ilíaca, grande dorsal, reto
+  abdominal, sural medial — valores de referência editáveis).
+- **Retalhos pediculados**: grande peitoral, supraclavicular, submentoniano, deltopeitoral, trapézio inferior,
+  temporal, fáscia temporoparietal, frontal paramediano, nasogeniano, grande dorsal. Pivô automático (clavícula,
+  fossa supraclavicular, a. facial no bordo mandibular) ou por clique; **arco de rotação** calculado por geodésica
+  sobre a pele, com a zona alcançável a verde, o fim do pedículo a amarelo, a distância necessária vs disponível e
+  o desenho da ilha (distância do bordo distal ao pivô e dimensões).
+- **Preencher defeito**: aplica o retalho ao modelo (com ilha cutânea).
+
+### Integração hospitalar
+
+- **PACS por DICOMweb** (QIDO-RS/WADO-RS/STOW-RS): pesquisar por ID, nome ou nº de acesso, abrir uma série e enviar
+  os resultados para o mesmo estudo. Testado com Orthanc/dcm4chee-like simulados; o PACS tem de permitir CORS.
+- **DICOM SEG** e **RTSTRUCT** com o mesmo doente, estudo e Frame of Reference da TAC original — abrem no PACS, nos
+  sistemas de planeamento de radioterapia e de navegação. Os contornos do RTSTRUCT ficam nos cortes da TAC original e
+  referenciam as respetivas instâncias. Validados com pydicom/highdicom numa TAC real.
+- **Relatório** para a consulta de grupo (imprimir/PDF): doente, exame, imagens 3D, estruturas, oncologia,
+  reconstrução, via aérea e registo do plano.
+
+### Bloco operatório, realidade aumentada e doente
+
+- **Modo bloco**: ecrã inteiro com o plano passo a passo; o modelo mostra o estado depois de cada passo. Avança com
+  →/PageDown (pedal ou apresentador sem fios).
+- **RA com câmara** (tablet/portátil): vídeo com o modelo sobreposto; alinhamento manual e **por pontos**
+  (≥ 4 com a óptica estimada; ≥ 6 estima também a óptica por DLT), com erro de reprojeção.
+- **RA imersiva / RV** (WebXR): modelo à escala real à frente do utilizador (Android/Chrome, capacetes).
+- **Registo para navegação**: pares de pontos modelo ↔ sistema de navegação, matriz de transformação, FRE por ponto e
+  TRE estimado (Fitzpatrick).
+- **Vista do doente**: linguagem simples, antes/depois e passo a passo, e **folheto** imprimível com as imagens e
+  espaço para perguntas.
+
 ## Arquitetura
 
 ```
@@ -135,12 +189,19 @@ src/core/flaps.ts         retalhos locais: desenhos, rede elástica (PBD), sutur
 src/core/fibula.ts        planeamento de fíbula: cadeia de segmentos, cunhas, guia de corte, STL
 src/core/mandible.ts      osteotomias, ressecção segmentar, guias de corte mandibulares, placa, voxelização
 src/core/planFile.ts      ficheiro .surgiplan (gzip + JSON + blocos RLE)
+src/core/airway.ts        relatório de via aérea e traqueotomia
+src/core/lymph.ts         candidatos a adenopatias e níveis ganglionares
+src/core/oncology.ts      margens, ressecção em bloco, tumor × mandíbula, níveis do esvaziamento, nervos
+src/core/reconstruction.ts defeito, catálogo de retalhos, geodésicas, arco de rotação, vasos recetores
+src/core/dicomExport.ts   escritor DICOM: SEG e RTSTRUCT
+src/core/dicomweb.ts      cliente DICOMweb (QIDO/WADO/STOW)
+src/core/registration.ts  registo rígido por pontos, FRE/TRE, pose da câmara (DLT, PnP)
 src/ai/                   manifesto, pré-processamento e janela deslizante (nnU-Net) para ONNX
 tools/export_nnunet_onnx.py  exportação de modelos nnU-Net / TotalSegmentator para ONNX
 src/core/phantom.ts       fantoma sintético de cabeça e pescoço (HU) para demonstração/testes
 src/worker/               processamento pesado num Web Worker (UI sempre fluida)
 src/viewer/               cena 3D (three.js) e vistas 2D
-src/ui/                   ferramentas de retalho local e de fíbula
+src/ui/                   painéis: retalhos, fíbula, mandíbula, IA, via aérea, oncologia, reconstrução, hospital, bloco/RA/doente
 scripts/                  testes de fumo no browser (Playwright)
 tests/                    testes unitários (vitest) e fixtures DICOM comprimidas
 ```
@@ -159,7 +220,12 @@ que um corte expõe sempre os planos reais da imagem do doente.
 - Mandíbula: a espessura e os furos dos guias são fixos por defeito (3 mm, Ø 1,8 mm); a placa é um gabarito de
   moldagem (não substitui o desenho do fabricante); não há ainda guia para a fíbula com orientação de pedículo.
 - DICOM JPEG Extended 12 bits (1.2.840.10008.1.2.4.51) e multi-frame ainda não suportados; RTSTRUCT / DICOM SEG
-  ainda não importados.
+  exportados mas ainda não importados; sem fusão TAC/RM/PET nem importação de dose (RTDOSE).
+- Oncologia/reconstrução: os níveis e trajetos nervosos são aproximações geométricas; o alcance dos retalhos
+  pediculados é um modelo simples (pedículo + ilha medidos a partir do pivô) e os valores do catálogo são referências
+  da literatura — confirmar sempre clinicamente (Doppler/angio-TC).
+- RA/navegação: a RA por câmara é uma sobreposição visual (sem seguimento contínuo da cabeça) e o registo por pontos
+  serve sistemas externos; **não é um dispositivo de navegação certificado**.
 - Retalhos locais: modelo elástico 2D no plano tangente (válido para retalhos pequenos em zonas pouco curvas);
   não considera linhas de tensão da pele (RSTL), espessura, descolamento nem perfusão — serve para **comparar
   desenhos**, não para prever necrose. Falta o bilobado, V-Y e retalhos regionais (ex.: cervicofacial).
