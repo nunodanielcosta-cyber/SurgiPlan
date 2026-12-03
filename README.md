@@ -37,6 +37,12 @@ npm run build      # versão estática em dist/ (pode ser alojada em qualquer se
   corpo, pele e gordura a ±1 % do DICOM; o osso fica cerca de 28 % abaixo porque satura nessa janela (melhor
   exportar em janela de osso).
 
+### Publicar (alojamento estático)
+
+`npx vite build --mode artifact` gera `dist-artifact/`, uma versão com todos os ficheiros ≤ 15 MB (a IA usa o
+ONNX Runtime só em WebAssembly, sem WebGPU) que funciona sem os cabeçalhos COOP/COEP — a IA corre então num só
+thread. `npm run build` continua a gerar `dist/` completo (WebGPU + multi-thread quando o servidor envia COOP/COEP).
+
 ## Interface
 
 - **Barra superior** — exame aberto (com selo DICOM / NÃO DICOM / DEMONSTRAÇÃO / PLANO) e ações rápidas:
