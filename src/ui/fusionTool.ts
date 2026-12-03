@@ -211,7 +211,7 @@ export class FusionTool {
     const mand = this.stats.find((s) => /^mandíbula/i.test(s.name));
     $('fu-dose-table').innerHTML =
       (this.stats.length
-        ? `<table class="tbl"><tr><th>Estrutura</th><th>Dmédia</th><th>Dmáx</th><th>D2cc</th>${[50, 60].map((l) => `<th>V${l}</th>`).join('')}</tr>${this.stats
+        ? `<table class="tbl"><tr><th>Estrutura</th><th>Dmédia (Gy)</th><th>Dmáx (Gy)</th><th>D2cc (Gy)</th>${[50, 60].map((l) => `<th>V${l}</th>`).join('')}</tr>${this.stats
             .slice(0, 30)
             .map((s) => `<tr><td>${s.name}</td><td>${fmt(s.dmean)}</td><td>${fmt(s.dmax)}</td><td>${fmt(s.d2cc)}</td><td>${fmt(s.v[50], 0)} %</td><td>${fmt(s.v[60], 0)} %</td></tr>`)
             .join('')}</table>`
