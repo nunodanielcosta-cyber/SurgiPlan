@@ -91,7 +91,7 @@ void sampleAt(vec3 p, out float sigma, out vec3 albedo) {
   sigma = tf(hu) * m.a * clipF(p) * uDensity;
   vec3 c = m.a > 0.004 ? m.rgb / m.a : vec3(0.8);
   c = pow(clamp(c, 0.0, 1.0), vec3(2.2));
-  albedo = mix(c, vec3(0.72, 0.65, 0.5), smoothstep(220.0, 700.0, hu));
+  albedo = uPreset == 1 ? vec3(0.74, 0.68, 0.55) : mix(c, vec3(0.72, 0.65, 0.5), smoothstep(220.0, 700.0, hu));
 }
 
 vec3 gradAt(vec3 p) {
