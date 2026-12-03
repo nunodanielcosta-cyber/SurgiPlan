@@ -25,6 +25,33 @@
               <input id="in-files" type="file" multiple hidden />
             </label>
           </div>
+          <label class="btn wide" title="Cortes seguidos em JPEG/PNG (sem DICOM): para ensino e explicação, não para planeamento exato">
+            Imagens JPEG / PNG (não DICOM)…
+            <input id="in-images" type="file" multiple accept="image/*" hidden />
+          </label>
+          <div id="im-panel" class="hidden">
+            <p class="warn-box small"><b>Imagens não DICOM:</b> não têm tamanho real, posição nem densidades (HU). Indique-os abaixo. O resultado é <b>aproximado</b> — serve para ensino e explicação, <b>não</b> para medições, guias de corte ou placas. Sempre que possível use o DICOM do exame (CD/PACS).</p>
+            <div id="im-info" class="small"></div>
+            <p id="im-colour" class="small warnc hidden">Há anotações/texto a cores nas imagens: podem aparecer no 3D. Prefira imagens sem anotações.</p>
+            <canvas id="im-preview"></canvas>
+            <div class="row"><input type="range" id="im-preview-slider" min="0" max="0" value="0" /><span id="im-preview-label" class="small muted"></span></div>
+            <div class="grid2">
+              <label>Plano dos cortes <select id="im-plane"><option value="axial">Axial</option><option value="coronal">Coronal</option><option value="sagittal">Sagital</option></select></label>
+              <label>A 1.ª imagem é <select id="im-first"></select></label>
+              <label>Tamanho do píxel (mm) <input type="number" id="im-px" value="0.5" step="0.01" min="0.01" /></label>
+              <label>Distância entre cortes (mm) <input type="number" id="im-slice" value="1" step="0.1" min="0.1" /></label>
+              <label>Exame <select id="im-modality"><option value="CT">TAC</option><option value="MR">RM / outro</option></select></label>
+              <label class="chk"><input type="checkbox" id="im-invert" /> imagens em negativo</label>
+            </div>
+            <div id="im-ct" class="grid2">
+              <label>Janela de exportação <select id="im-window"></select></label>
+              <span></span>
+              <label>Nível (HU) <input type="number" id="im-wl" value="40" /></label>
+              <label>Largura (HU) <input type="number" id="im-ww" value="400" /></label>
+            </div>
+            <p class="muted small">O tamanho do píxel e a distância entre cortes costumam vir no relatório ou no visualizador do exame (ex.: "FOV 250 mm, matriz 512" → 0,49 mm; "espessura 1 mm"). As imagens são ordenadas pelo nome do ficheiro.</p>
+            <div class="row"><button class="btn primary" id="im-import">Reconstruir 3D</button><button class="btn" id="im-cancel">Cancelar</button></div>
+          </div>
           <button id="btn-phantom" class="btn wide">Carregar fantoma de demonstração</button>
           <div class="row">
             <span class="lbl">Resolução de trabalho</span>
@@ -500,6 +527,7 @@
           <p id="pv-text"></p>
           <div class="row"><button class="btn" id="pv-before">Antes</button><button class="btn" id="pv-prev">◀</button><button class="btn primary" id="pv-next">▶</button><button class="btn" id="pv-after">Depois</button><button class="btn" id="pv-leaflet">Folheto</button></div>
         </div>
+        <div id="nondicom-banner" class="hidden">Imagens não DICOM — tamanhos e densidades aproximados. Não usar para medições, guias de corte ou placas.</div>
         <div id="view-buttons">
           <button data-view="anterior">Anterior</button>
           <button data-view="lateral-d">Lat. dta</button>

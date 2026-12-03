@@ -23,6 +23,20 @@ npm test           # testes unitários (malhas, segmentação, DICOM, ferramenta
 npm run build      # versão estática em dist/ (pode ser alojada em qualquer servidor)
 ```
 
+### Imagens JPEG / PNG (não DICOM)
+
+- Botão **Imagens JPEG / PNG (não DICOM)…** (ou arrastar só imagens): cortes seguidos, ordenados pelo nome
+  (ordem natural: corte2 antes de corte10), com pré-visualização.
+- O utilizador indica o **plano** (axial/coronal/sagital), o sentido da 1.ª imagem, o **tamanho do píxel**, a
+  **distância entre cortes** e, na TAC, a **janela** com que as imagens foram exportadas (para converter cinzento em
+  HU); opção de imagens em negativo; aviso se houver anotações a cores.
+- Os limiares da segmentação adaptam-se à janela (o ar e o osso saturam fora dela).
+- O volume fica marcado como **não DICOM** (aviso permanente no 3D, no registo e no relatório): tamanhos e
+  densidades aproximados — para ensino e explicação, **não** para medições, guias de corte ou placas.
+- Validação: os cortes JPEG (janela 40/400) de uma TAC real reconstroem o mesmo campo (281 × 281 × 327 mm), com
+  corpo, pele e gordura a ±1 % do DICOM; o osso fica cerca de 28 % abaixo porque satura nessa janela (melhor
+  exportar em janela de osso).
+
 ## Fluxo de trabalho
 
 1. **Dados de imagem** — "Abrir pasta DICOM" (ou arrastar a pasta para a janela 3D). Lê DICOM não comprimido
@@ -215,6 +229,7 @@ desfechos (Cormack-Lehane, técnica, traqueotomia) com exportação CSV, para no
 
 ```
 src/core/dicom.ts         leitura DICOM (dicom-parser) e reamostragem isotrópica LPS
+src/core/imageStack.ts    importação de cortes JPEG/PNG (geometria e janela indicadas pelo utilizador)
 src/core/segmentation.ts  segmentação: maior componente, fecho morfológico, exterior, profundidade, tecidos
 src/core/surfaceNets.ts   extração de isosuperfície (Surface Nets) + suavização de Taubin
 src/core/meshing.ts       malhas por tecido e superfície corporal colorida por tecido

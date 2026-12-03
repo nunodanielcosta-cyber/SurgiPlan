@@ -23,6 +23,9 @@ import { ReconTool } from './ui/reconTool';
 import { HospitalTool } from './ui/hospitalTool';
 import { OrTool } from './ui/orTool';
 import { FusionTool } from './ui/fusionTool';
+import { ImageImport, isImageFile } from './ui/imageImport';
+import { adaptSegParams } from './core/imageStack';
+import { buildVolumeFromSlices } from './core/dicom';
 import type { SeriesRefs } from './core/dicom';
 import { labelAt as aiLabelAt, type ModelGrid } from './ai/preprocess';
 import type { ModelManifest } from './ai/manifest';
@@ -549,6 +552,35 @@ const fusionTool = new FusionTool({
   },
 });
 
+const imageImport = new ImageImport({
+  build: async (slices, description, p) => {
+    setBusy(1, 'A reconstruir o volume a partir das imagens…');
+    let vol: Volume;
+    try {
+      await new Promise((r) => setTimeout(r, 30));
+      vol = buildVolumeFromSlices(slices, Number(($('sel-quality') as HTMLSelectElement).value));
+      vol.description = description;
+    } finally {
+      setBusy(-1);
+    }
+    state.files = [];
+    $('series-row').classList.add('hidden');
+    let notes: string[] = [];
+    if (p.modality === 'CT') {
+      const a = adaptSegParams(defaultSegParams(vol), p.wl, p.ww);
+      pendingParams = a.params;
+      notes = a.notes;
+    }
+    await setVolume(vol, undefined, true);
+    for (const n of notes) state.notes.push(n);
+    state.notes.push('<span class="warnc">Volume reconstruído a partir de imagens não DICOM — tamanhos e densidades aproximados; não usar para medições, guias ou placas.</span>');
+    renderLog();
+  },
+  toast: (m, ok) => toast(m, ok),
+  busy: (on, msg) => setBusy(on ? 1 : -1, msg),
+  progress: (m) => ($('busy-msg').textContent = m),
+});
+
 const fibulaTool = new FibulaTool({
   viewer,
   toast: (m, ok) => toast(m, ok),
@@ -579,6 +611,8 @@ async function loadPhantom() {
 
 async function readFiles(files: File[]) {
   if (!files.length) return;
+  // só imagens comuns (JPEG/PNG…): importação como pilha de cortes, com geometria indicada pelo utilizador
+  if (files.every(isImageFile)) return imageImport.open(files);
   setBusy(1, `A ler ${files.length} ficheiros…`);
   try {
     state.files = await Promise.all(files.map((f) => f.arrayBuffer()));
@@ -613,8 +647,10 @@ async function loadDicom(seriesUID?: string) {
   state.refs = r.refs ?? null;
 }
 
-async function setVolume(vol: Volume, structs?: Uint8Array) {
+async function setVolume(vol: Volume, structs?: Uint8Array, nonDicom = false) {
   state.volume = vol;
+  // também ao reabrir um plano guardado com a imagem
+  $('nondicom-banner').classList.toggle('hidden', !(nonDicom || /não DICOM/.test(vol.description)));
   state.refs = null;
   state.landmarks = [];
   state.structs = structs ?? new Uint8Array(vol.data.length);
