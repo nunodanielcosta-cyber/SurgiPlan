@@ -509,6 +509,15 @@
           <button data-view="posterior">Posterior</button>
           <span class="vb-sep"></span>
           <button id="real-toggle" title="Aspeto realista dos tecidos (pele, gordura, músculo, osso, mucosa), com sombras e oclusão ambiente">Realista</button>
+          <button id="cine-toggle" title="Renderização cinemática: traçado de raios sobre o volume da TAC (precisa de placa gráfica)">Cinemático</button>
+        </div>
+        <div id="cine-bar" class="hidden">
+          <label>Visualização <select id="cine-preset"><option value="tecidos">Tecidos</option><option value="osso">Osso</option><option value="transparente">Partes moles transparentes</option></select></label>
+          <label>Qualidade <select id="cine-q"><option value="rapida">Rápida</option><option value="normal" selected>Normal</option><option value="alta">Alta</option></select></label>
+          <label>Luz <input type="range" id="cine-light" min="-90" max="90" step="5" value="-35" /></label>
+          <label>Exposição <input type="range" id="cine-exp" min="0.3" max="2.5" step="0.05" value="1" /></label>
+          <span id="cine-spp" class="small muted"></span>
+          <button class="btn" id="cine-save">Guardar imagem</button>
         </div>
         <div id="orient"></div>
         <div id="flap-legend" class="hidden">

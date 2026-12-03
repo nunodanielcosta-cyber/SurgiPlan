@@ -632,6 +632,7 @@ async function setVolume(vol: Volume, structs?: Uint8Array) {
   state.seed = null;
   renderStructures();
   state.labels = null;
+  viewer.setCinematicSource(null, null);
   state.depth = null;
   state.history = [];
   state.notes = [];
@@ -731,6 +732,8 @@ let meshing = false;
 const meshQueue = new Set<number>();
 
 async function remesh(ids: Iterable<number>) {
+  // a renderização cinemática lê diretamente o volume e as etiquetas (todas as edições passam por aqui)
+  viewer.setCinematicSource(state.volume, state.labels);
   for (const id of ids) meshQueue.add(id);
   if (meshing) return;
   meshing = true;
@@ -1753,6 +1756,49 @@ viewer.onRealistic = (on) => {
   }
 };
 $('real-toggle').onclick = () => viewer.setRealistic(!viewer.realistic);
+// renderização cinemática (path tracing do volume)
+{
+  const bar = $('cine-bar');
+  let last = 0;
+  viewer.onCinematic = (on, spp, max) => {
+    $('cine-toggle').classList.toggle('on', on);
+    bar.classList.toggle('hidden', !on);
+    const now = performance.now();
+    if (spp === 0 || spp >= max || now - last > 250) {
+      last = now;
+      $('cine-spp').textContent = on ? (spp >= max ? `${spp} amostras · concluído` : `${spp}/${max} amostras`) : '';
+    }
+  };
+  $('cine-toggle').onclick = () => {
+    if (!state.labels) return toast('Carregue e segmente primeiro uma TAC.');
+    viewer.setCinematic(!viewer.cinematic);
+  };
+  const c = viewer.cine;
+  ($('cine-preset') as HTMLSelectElement).onchange = (e) => {
+    c.preset = (e.target as HTMLSelectElement).value as any;
+    viewer.refreshCinematic();
+  };
+  ($('cine-light') as HTMLInputElement).oninput = (e) => {
+    c.lightAzimuth = Number((e.target as HTMLInputElement).value);
+    viewer.refreshCinematic();
+  };
+  ($('cine-exp') as HTMLInputElement).oninput = (e) => {
+    c.exposure = Number((e.target as HTMLInputElement).value);
+    viewer.requestRender();
+  };
+  ($('cine-q') as HTMLSelectElement).onchange = (e) => {
+    const q = (e.target as HTMLSelectElement).value;
+    c.bounces = q === 'alta' ? 4 : q === 'rapida' ? 1 : 3;
+    c.maxSpp = q === 'alta' ? 1000 : q === 'rapida' ? 120 : 400;
+    viewer.refreshCinematic();
+  };
+  $('cine-save').onclick = () => {
+    const a = document.createElement('a');
+    a.href = viewer.screenshot();
+    a.download = 'surgiplan-cinematico.png';
+    a.click();
+  };
+}
 try {
   if (localStorage.getItem('surgiplan-realista') === '1') viewer.setRealistic(true);
 } catch {

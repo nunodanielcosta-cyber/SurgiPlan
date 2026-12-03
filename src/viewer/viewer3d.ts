@@ -7,6 +7,8 @@ import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
 import { GTAOPass } from 'three/examples/jsm/postprocessing/GTAOPass.js';
 import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
 import { patchTissueMaterial, realUniform } from './realism';
+import { CinematicRenderer } from './cinematic';
+import type { Volume } from '../core/volume';
 import type { MeshData } from '../core/surfaceNets';
 import type { Vec3 } from '../core/volume';
 /** Descrição de uma malha: tecido (id 1..6) ou estrutura (id 1000+n). */
@@ -51,6 +53,11 @@ export class Viewer3D {
   private interacting = false;
   /** modo realista: materiais físicos com texturas procedimentais, luz de ambiente, sombras e oclusão ambiente */
   realistic = false;
+  /** renderização cinemática (path tracing do volume) */
+  readonly cine: CinematicRenderer;
+  cinematic = false;
+  /** chamado quando o modo cinemático muda ou progride (amostras acumuladas) */
+  onCinematic: ((on: boolean, spp: number, max: number) => void) | null = null;
   /** chamado quando o modo realista muda (para atualizar a interface) */
   onRealistic: ((on: boolean) => void) | null = null;
 
@@ -60,6 +67,7 @@ export class Viewer3D {
     this.renderer.localClippingEnabled = true;
     this.renderer.setClearColor(0x14181f);
     container.appendChild(this.renderer.domElement);
+    this.cine = new CinematicRenderer(this.renderer);
 
     this.camera = new THREE.PerspectiveCamera(35, 1, 5, 5000);
     this.camera.position.set(0, 0, 700);
@@ -125,11 +133,66 @@ export class Viewer3D {
 
   /** Desenha um fotograma (com pós-processamento no modo realista). */
   private draw() {
+    if (this.cinematic && !this.ext && !this.transparentBg && this.cine.ready) {
+      this.drawCinematic();
+      return;
+    }
     this.lightTarget.position.copy(this.controls.target);
     if (this.realistic) this.fitShadow();
     this.scene.background = this.realistic && !this.transparentBg ? this.background : null;
     if (this.realistic && this.composer && !this.transparentBg && !this.ext && !this.interacting) this.composer.render();
     else this.renderer.render(this.scene, this.camera);
+  }
+
+  /** Volume por path tracing + malhas que não são tecidos (estruturas, placas, guias, anotações) por cima, com profundidade. */
+  private drawCinematic() {
+    this.camera.updateMatrixWorld();
+    this.cine.render(this.camera, this.patient.matrix, this.interacting);
+    const hidden: THREE.Object3D[] = [];
+    for (const m of this.meshes.values()) if (m.visible && m.name !== 'struct') {
+      m.visible = false;
+      hidden.push(m);
+    }
+    const bg = this.scene.background, auto = this.renderer.autoClear, tm = this.renderer.toneMapping, sh = this.renderer.shadowMap.enabled;
+    this.scene.background = null;
+    this.renderer.autoClear = false;
+    this.renderer.toneMapping = THREE.NoToneMapping;
+    this.renderer.shadowMap.enabled = false;
+    this.renderer.render(this.scene, this.camera);
+    this.renderer.autoClear = auto;
+    this.renderer.toneMapping = tm;
+    this.renderer.shadowMap.enabled = sh;
+    this.scene.background = bg;
+    for (const m of hidden) m.visible = true;
+    this.onCinematic?.(true, this.cine.spp, this.cine.maxSpp);
+    // continua a acumular amostras até ao limite
+    if (!this.cine.done) this.needsRender = true;
+  }
+
+  /** Liga/desliga a renderização cinemática. */
+  setCinematic(on: boolean) {
+    this.cinematic = on;
+    this.cine.reset();
+    this.needsRender = true;
+    this.onCinematic?.(on, 0, this.cine.maxSpp);
+  }
+
+  /** Dados para a renderização cinemática (volume HU e etiquetas). */
+  setCinematicSource(vol: Volume | null, labels: Uint8Array | null) {
+    this.cine.setSource(vol, labels);
+    if (this.cinematic) this.needsRender = true;
+  }
+
+  /** As etiquetas mudaram (edições cirúrgicas, desfazer). */
+  cinematicLabelsChanged(labels?: Uint8Array | null) {
+    this.cine.labelsChanged(labels);
+    if (this.cinematic) this.needsRender = true;
+  }
+
+  /** Reinicia a acumulação (ex.: parâmetros mudaram). */
+  refreshCinematic() {
+    this.cine.reset();
+    this.needsRender = true;
   }
 
   /** Ajusta a câmara de sombras da luz principal ao modelo visível. */
@@ -317,6 +380,7 @@ export class Viewer3D {
     }
     mat.vertexColors = !!vertexLabels;
     this.applyMaterial(def, mat);
+    if (def.key !== 'struct' && def.id <= 6) this.cine.setTissue(def.id, { visible: def.visible, opacity: def.opacity });
     const m = new THREE.Mesh(g, mat);
     m.name = def.key;
     m.renderOrder = def.opacity < 1 ? 10 : 0;
@@ -348,6 +412,10 @@ export class Viewer3D {
     }
     const mat = this.materials.get(def.id);
     if (mat) this.applyMaterial(def, mat);
+    if (def.key !== 'struct' && def.id <= 6) {
+      this.cine.setTissue(def.id, { visible: def.visible, opacity: def.opacity });
+      if (this.cinematic) this.needsRender = true;
+    }
     const m = this.meshes.get(def.id);
     if (m) {
       m.visible = def.visible;
@@ -470,6 +538,7 @@ export class Viewer3D {
 
   /** Planos de corte em LPS: mantém os pontos com sign*(p[axis] − value) ≤ 0. */
   setClipping(planes: { axis: 0 | 1 | 2; value: number; keepBelow: boolean }[]) {
+    this.cine.setClip(planes);
     this.clipPlanes.length = 0;
     for (const c of planes) {
       const nLocal = new THREE.Vector3(0, 0, 0);

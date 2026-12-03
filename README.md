@@ -186,6 +186,19 @@ desfechos (Cormack-Lehane, técnica, traqueotomia) com exportação CSV, para no
 - Durante a rotação a oclusão ambiente é suspensa para manter a fluidez; o fotograma final é completo.
 - O modo **atlas** (cores por tecido) continua a ser o mais claro para planear — o realista é para explicar e ensinar.
 
+### Renderização cinemática
+
+- Botão **Cinemático**: traçado de caminhos (path tracing) Monte Carlo diretamente sobre o volume da TAC, no
+  navegador (WebGL2), com sombras suaves, luz de ambiente e ressaltos de luz; a imagem vai ficando mais limpa com
+  as amostras acumuladas (contador na barra) e pára no limite da qualidade escolhida.
+- Visualizações: **Tecidos** (pele, gordura, músculo, osso com cores realistas), **Osso** e **Partes moles
+  transparentes** (osso opaco com as estruturas visíveis por dentro).
+- Respeita as camadas visíveis/opacidade, os planos de corte e as edições cirúrgicas (incisões, ressecções,
+  desfazer). Estruturas, placas, guias, isodoses e anotações (malhas) aparecem com profundidade correta.
+- Ajustes de luz, exposição e qualidade; **Guardar imagem** (PNG) para o folheto do doente ou apresentações.
+- Precisa de placa gráfica: num portátil com gráfica integrada a imagem limpa pode demorar dezenas de segundos;
+  durante a rotação usa resolução reduzida e 1 ressalto.
+
 ### Fusão de imagem e radioterapia
 
 - **2.ª série** (RM, PET, outra TAC — pasta, ficheiros ou PACS com "abrir como 2.ª série"): se partilhar o
@@ -225,7 +238,7 @@ src/ai/                   manifesto, pré-processamento e janela deslizante (nnU
 tools/export_nnunet_onnx.py  exportação de modelos nnU-Net / TotalSegmentator para ONNX
 src/core/phantom.ts       fantoma sintético de cabeça e pescoço (HU) para demonstração/testes
 src/worker/               processamento pesado num Web Worker (UI sempre fluida)
-src/viewer/               cena 3D (three.js) e vistas 2D; realism.ts: materiais realistas procedimentais
+src/viewer/               cena 3D (three.js) e vistas 2D; realism.ts: materiais realistas; cinematic.ts: path tracing do volume
 src/ui/                   painéis: retalhos, fíbula, mandíbula, IA, via aérea, oncologia, reconstrução, hospital, bloco/RA/doente, fusão/dose
 scripts/                  testes de fumo no browser (Playwright)
 tests/                    testes unitários (vitest) e fixtures DICOM comprimidas
