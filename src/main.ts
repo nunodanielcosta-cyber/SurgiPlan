@@ -1742,7 +1742,22 @@ $('btn-shot').onclick = () => {
   a.click();
 };
 document.querySelectorAll<HTMLButtonElement>('.mode').forEach((b) => (b.onclick = () => setMode(b.dataset.mode as Mode)));
-document.querySelectorAll<HTMLButtonElement>('#view-buttons button').forEach((b) => (b.onclick = () => viewer.setView(b.dataset.view as any)));
+document.querySelectorAll<HTMLButtonElement>('#view-buttons button[data-view]').forEach((b) => (b.onclick = () => viewer.setView(b.dataset.view as any)));
+// modo realista (preferência guardada neste navegador)
+viewer.onRealistic = (on) => {
+  $('real-toggle').classList.toggle('on', on);
+  try {
+    localStorage.setItem('surgiplan-realista', on ? '1' : '0');
+  } catch {
+    /* sem armazenamento */
+  }
+};
+$('real-toggle').onclick = () => viewer.setRealistic(!viewer.realistic);
+try {
+  if (localStorage.getItem('surgiplan-realista') === '1') viewer.setRealistic(true);
+} catch {
+  /* sem armazenamento */
+}
 document.querySelectorAll<HTMLButtonElement>('.chip').forEach(
   (b) =>
     (b.onclick = () => {

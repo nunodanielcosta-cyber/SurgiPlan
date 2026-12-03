@@ -218,3 +218,5 @@ svg.dvh .a { stroke: var(--muted); stroke-width: 0.8; }
 #fu-dvh .legend { display: flex; flex-wrap: wrap; gap: 4px 10px; font-size: 11px; margin: 4px 0; }
 #fu-dvh .legend i { display: inline-block; width: 10px; height: 3px; margin-right: 4px; vertical-align: middle; }
 #fu-info .ok { color: var(--ok); }
+#view-buttons .vb-sep { width: 1px; background: var(--line); margin: 2px 2px; }
+#view-buttons button.on { background: var(--accent, #2f81f7); color: #fff; }

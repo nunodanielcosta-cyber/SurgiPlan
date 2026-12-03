@@ -1,6 +1,12 @@
 import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { STLExporter } from 'three/examples/jsm/exporters/STLExporter.js';
+import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
+import { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer.js';
+import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
+import { GTAOPass } from 'three/examples/jsm/postprocessing/GTAOPass.js';
+import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
+import { patchTissueMaterial, realUniform } from './realism';
 import type { MeshData } from '../core/surfaceNets';
 import type { Vec3 } from '../core/volume';
 /** Descrição de uma malha: tecido (id 1..6) ou estrutura (id 1000+n). */
@@ -27,13 +33,26 @@ export class Viewer3D {
   readonly patient = new THREE.Group();
   readonly overlay = new THREE.Group();
   private meshes = new Map<number, THREE.Mesh>();
-  private materials = new Map<number, THREE.MeshStandardMaterial>();
+  private materials = new Map<number, THREE.MeshPhysicalMaterial>();
   private clipPlanes: THREE.Plane[] = [];
   private needsRender = true;
   private headLight = new THREE.DirectionalLight(0xffffff, 1.6);
   /** cores atuais de cada tecido (para a superfície corporal colorida por vértice) */
   private palette = new Map<number, THREE.Color>();
   private vertexLabels = new Map<number, Uint8Array>();
+  private hemi = new THREE.HemisphereLight(0xffffff, 0x404050, 0.9);
+  private ambient = new THREE.AmbientLight(0xffffff, 0.15);
+  private lightTarget = new THREE.Object3D();
+  private composer: EffectComposer | null = null;
+  private envMap: THREE.Texture | null = null;
+  private transparentBg = false;
+  private background = new THREE.Color(0x14181f);
+  /** a rodar/aproximar: no modo realista salta a oclusão ambiente para manter a fluidez */
+  private interacting = false;
+  /** modo realista: materiais físicos com texturas procedimentais, luz de ambiente, sombras e oclusão ambiente */
+  realistic = false;
+  /** chamado quando o modo realista muda (para atualizar a interface) */
+  onRealistic: ((on: boolean) => void) | null = null;
 
   constructor(private container: HTMLElement) {
     this.renderer = new THREE.WebGLRenderer({ antialias: true, preserveDrawingBuffer: true, alpha: true });
@@ -48,6 +67,12 @@ export class Viewer3D {
     this.controls.enableDamping = true;
     this.controls.dampingFactor = 0.12;
     this.controls.addEventListener('change', () => (this.needsRender = true));
+    this.controls.addEventListener('start', () => (this.interacting = true));
+    this.controls.addEventListener('end', () => {
+      this.interacting = false;
+      // fotograma final com qualidade completa quando o movimento (com inércia) termina
+      setTimeout(() => (this.needsRender = true), 250);
+    });
 
     // LPS → cena: x mantém-se (esquerda do doente à direita do ecrã, vista de frente),
     // z (superior) → +Y, y (posterior) → −Z (anterior para a câmara)
@@ -56,10 +81,13 @@ export class Viewer3D {
     this.patient.add(this.overlay);
     this.scene.add(this.patient);
 
-    this.scene.add(new THREE.HemisphereLight(0xffffff, 0x404050, 0.9));
-    this.scene.add(new THREE.AmbientLight(0xffffff, 0.15));
+    this.scene.add(this.hemi);
+    this.scene.add(this.ambient);
     this.camera.add(this.headLight);
     this.headLight.position.set(150, 250, 0);
+    this.scene.add(this.lightTarget);
+    this.headLight.target = this.lightTarget;
+    this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     this.scene.add(this.camera);
 
     const ro = new ResizeObserver(() => this.resize());
@@ -72,7 +100,7 @@ export class Viewer3D {
       else this.controls.update();
       if (this.needsRender) {
         this.needsRender = false;
-        this.renderer.render(this.scene, this.camera);
+        this.draw();
       }
     };
     loop();
@@ -87,7 +115,102 @@ export class Viewer3D {
     this.renderer.setSize(w, h);
     this.camera.aspect = w / h;
     this.camera.updateProjectionMatrix();
+    if (this.composer) {
+      const pr = this.renderer.getPixelRatio();
+      this.composer.setSize(w, h);
+      (this.composer.passes[1] as GTAOPass).setSize(w * pr, h * pr);
+    }
     this.needsRender = true;
+  }
+
+  /** Desenha um fotograma (com pós-processamento no modo realista). */
+  private draw() {
+    this.lightTarget.position.copy(this.controls.target);
+    if (this.realistic) this.fitShadow();
+    this.scene.background = this.realistic && !this.transparentBg ? this.background : null;
+    if (this.realistic && this.composer && !this.transparentBg && !this.ext && !this.interacting) this.composer.render();
+    else this.renderer.render(this.scene, this.camera);
+  }
+
+  /** Ajusta a câmara de sombras da luz principal ao modelo visível. */
+  private fitShadow() {
+    const box = new THREE.Box3();
+    for (const m of this.meshes.values()) if (m.visible) box.expandByObject(m);
+    if (box.isEmpty()) return;
+    const sph = box.getBoundingSphere(new THREE.Sphere());
+    const sc = this.headLight.shadow.camera as THREE.OrthographicCamera;
+    const r = sph.radius * 1.05;
+    // a luz está presa à câmara; a sombra é calculada no seu próprio referencial, centrado no alvo
+    const lp = new THREE.Vector3();
+    this.headLight.getWorldPosition(lp);
+    const dist = lp.distanceTo(this.lightTarget.position);
+    sc.left = -r; sc.right = r; sc.top = r; sc.bottom = -r;
+    sc.near = Math.max(1, dist - sph.center.distanceTo(this.lightTarget.position) - r * 1.5);
+    sc.far = dist + sph.center.distanceTo(this.lightTarget.position) + r * 1.5;
+    sc.updateProjectionMatrix();
+  }
+
+  /**
+   * Alterna entre o modo atlas (cores por tecido, leitura rápida) e o modo realista
+   * (pele, gordura, músculo, osso e mucosa com aspeto próximo do real).
+   */
+  setRealistic(on: boolean) {
+    this.realistic = on;
+    realUniform.value = on ? 1 : 0;
+    const r = this.renderer;
+    r.toneMapping = on ? THREE.ACESFilmicToneMapping : THREE.NoToneMapping;
+    r.toneMappingExposure = on ? 0.95 : 1;
+    r.shadowMap.enabled = on;
+    if (on && !this.envMap) {
+      const pm = new THREE.PMREMGenerator(r);
+      this.envMap = pm.fromScene(new RoomEnvironment(), 0.04).texture;
+      pm.dispose();
+    }
+    this.scene.environment = on ? this.envMap : null;
+    this.scene.environmentIntensity = 0.5;
+    this.hemi.intensity = on ? 0.35 : 0.9;
+    this.ambient.intensity = on ? 0.05 : 0.15;
+    this.headLight.intensity = on ? 2.4 : 1.6;
+    this.headLight.castShadow = on;
+    this.headLight.shadow.mapSize.set(2048, 2048);
+    this.headLight.shadow.bias = -0.0004;
+    this.headLight.shadow.normalBias = 0.6;
+    this.headLight.shadow.radius = 3;
+    for (const m of this.meshes.values()) {
+      m.castShadow = on && !(m.material as THREE.Material).transparent;
+      m.receiveShadow = on;
+    }
+    for (const mat of this.materials.values()) this.applyRealism(mat);
+    this.onRealistic?.(on);
+    if (on && !this.composer) {
+      const w = this.container.clientWidth || 1, h = this.container.clientHeight || 1, pr = r.getPixelRatio();
+      const c = new EffectComposer(r);
+      c.addPass(new RenderPass(this.scene, this.camera));
+      const ao = new SurgiAOPass(this.scene, this.camera, w * pr, h * pr, this.overlay);
+      ao.updateGtaoMaterial({ radius: 9, distanceExponent: 1.5, thickness: 6, scale: 1, samples: 16, distanceFallOff: 1 });
+      ao.updatePdMaterial({ lumaPhi: 10, depthPhi: 2, normalPhi: 3, radius: 6, rings: 2, samples: 16 });
+      ao.blendIntensity = 0.9;
+      // as zonas cortadas também têm de ser cortadas no cálculo da oclusão
+      ao.normalMaterial.clippingPlanes = this.clipPlanes;
+      ao.normalMaterial.side = THREE.DoubleSide;
+      c.addPass(ao);
+      c.addPass(new OutputPass());
+      c.setSize(w, h);
+      this.composer = c;
+    }
+    this.needsRender = true;
+  }
+
+  private applyRealism(mat: THREE.MeshPhysicalMaterial) {
+    const on = this.realistic;
+    // verniz e brilho aveludado ligam os "defines" do shader; a intensidade por tecido é dada no shader
+    mat.clearcoat = on ? 1 : 0;
+    mat.clearcoatRoughness = 0.18;
+    mat.sheen = on ? 0.35 : 0;
+    mat.sheenRoughness = 0.6;
+    mat.sheenColor.set(0xd08070);
+    mat.envMapIntensity = 1;
+    mat.needsUpdate = true;
   }
 
   /** Converte um ponto LPS (mm) em coordenadas da cena. */
@@ -162,6 +285,14 @@ export class Viewer3D {
     g.setIndex(new THREE.BufferAttribute(data.indices, 1));
     if (vertexLabels) {
       g.setAttribute('color', new THREE.BufferAttribute(new Float32Array(data.positions.length), 3));
+      const ta = new Float32Array(vertexLabels.length * 3), tb = new Float32Array(vertexLabels.length * 3);
+      for (let v = 0; v < vertexLabels.length; v++) {
+        const t = vertexLabels[v];
+        if (t >= 1 && t <= 3) ta[v * 3 + t - 1] = 1;
+        else if (t >= 4 && t <= 6) tb[v * 3 + t - 4] = 1;
+      }
+      g.setAttribute('tissueA', new THREE.BufferAttribute(ta, 3));
+      g.setAttribute('tissueB', new THREE.BufferAttribute(tb, 3));
       this.vertexLabels.set(def.id, vertexLabels);
     } else {
       this.vertexLabels.delete(def.id);
@@ -169,14 +300,19 @@ export class Viewer3D {
     g.computeBoundingSphere();
     let mat = this.materials.get(def.id);
     if (!mat) {
-      mat = new THREE.MeshStandardMaterial({
+      mat = new THREE.MeshPhysicalMaterial({
         color: def.color,
         roughness: def.key === 'bone' ? 0.75 : 0.55,
         metalness: 0.0,
         side: THREE.DoubleSide,
       });
       // estruturas: ligeiramente à frente, para ganharem à superfície corporal quando expostas
-      patchBackfaceBias(mat, 0.35, def.key === 'struct' ? 0.3 : 0);
+      patchTissueMaterial(mat, {
+        biasMm: 0.35,
+        frontBiasMm: def.key === 'struct' ? 0.3 : 0,
+        tissue: vertexLabels ? 'vertex' : def.key === 'struct' || def.id > 6 ? 0 : def.id,
+      });
+      this.applyRealism(mat);
       this.materials.set(def.id, mat);
     }
     mat.vertexColors = !!vertexLabels;
@@ -184,6 +320,8 @@ export class Viewer3D {
     const m = new THREE.Mesh(g, mat);
     m.name = def.key;
     m.renderOrder = def.opacity < 1 ? 10 : 0;
+    m.castShadow = this.realistic && def.opacity >= 0.999;
+    m.receiveShadow = this.realistic;
     m.visible = def.visible;
     this.meshes.set(def.id, m);
     this.patient.add(m);
@@ -191,7 +329,7 @@ export class Viewer3D {
     this.needsRender = true;
   }
 
-  private applyMaterial(def: LabelDef, mat: THREE.MeshStandardMaterial) {
+  private applyMaterial(def: LabelDef, mat: THREE.MeshPhysicalMaterial) {
     mat.color.set(mat.vertexColors ? '#ffffff' : def.color);
     mat.opacity = def.opacity;
     mat.transparent = def.opacity < 0.999;
@@ -437,7 +575,7 @@ export class Viewer3D {
   }
 
   screenshot(): string {
-    this.renderer.render(this.scene, this.camera);
+    this.draw();
     return this.renderer.domElement.toDataURL('image/png');
   }
 
@@ -447,6 +585,7 @@ export class Viewer3D {
 
   /** Fundo transparente (vídeo da câmara por baixo do modelo). */
   setTransparent(on: boolean) {
+    this.transparentBg = on;
     this.renderer.setClearColor(0x14181f, on ? 0 : 1);
     this.needsRender = true;
   }
@@ -585,4 +724,19 @@ function patchBackfaceBias(mat: THREE.Material, biasMm = 0.35, frontBiasMm = 0) 
         }`,
       );
   };
+}
+
+/** Oclusão ambiente que ignora a camada de anotações e as malhas translúcidas (não fazem sombra de contacto). */
+class SurgiAOPass extends GTAOPass {
+  constructor(scene: THREE.Scene, camera: THREE.Camera, w: number, h: number, private skip: THREE.Object3D) {
+    super(scene, camera, w, h);
+  }
+  overrideVisibility() {
+    super.overrideVisibility();
+    this.skip.visible = false;
+    this.scene.traverse((o) => {
+      const m = (o as THREE.Mesh).material as THREE.Material | undefined;
+      if ((o as THREE.Sprite).isSprite || (m && !Array.isArray(m) && m.transparent)) o.visible = false;
+    });
+  }
 }

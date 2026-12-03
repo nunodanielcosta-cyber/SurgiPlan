@@ -174,14 +174,22 @@ export class OrTool {
     document.documentElement.requestFullscreen?.().catch(() => {});
   }
 
+  /** modo realista antes de entrar na vista do doente (para repor à saída) */
+  private realBefore: boolean | null = null;
+
   private enterPatient() {
     this.entryCount = this.d.activeCount();
     document.body.classList.add('patient-mode');
+    // para o doente, o aspeto realista é mais compreensível do que as cores por tecido
+    this.realBefore = this.d.viewer.realistic;
+    if (!this.realBefore) this.d.viewer.setRealistic(true);
     this.go(0);
   }
 
   exit() {
     const wasAR = document.body.classList.contains('ar-mode');
+    if (document.body.classList.contains('patient-mode') && this.realBefore === false) this.d.viewer.setRealistic(false);
+    this.realBefore = null;
     document.body.classList.remove('or-mode', 'patient-mode', 'ar-mode');
     if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
     if (wasAR) this.stopCamera();

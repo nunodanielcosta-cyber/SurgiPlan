@@ -175,6 +175,17 @@ desfechos (Cormack-Lehane, técnica, traqueotomia) com exportação CSV, para no
 - **Vista do doente**: linguagem simples, antes/depois e passo a passo, e **folheto** imprimível com as imagens e
   espaço para perguntas.
 
+### Aspeto realista (3D)
+
+- Botão **Realista** na barra de vistas (a escolha fica guardada; a vista do doente liga-o automaticamente):
+  materiais físicos, luz de ambiente (HDR), tons de pele com dispersão sob a superfície, sombras suaves e oclusão
+  ambiente (GTAO, respeita os cortes).
+- **Texturas procedimentais por tecido**, calculadas no shader a partir da posição em mm (não precisam de UV e
+  ficam presas à anatomia, também nos cortes): pele com pigmentação, rubor e poros; gordura em lóbulos com septos;
+  músculo com fibras e feixes; osso marfim com poros; mucosa rosada húmida; estruturas com a sua cor e brilho.
+- Durante a rotação a oclusão ambiente é suspensa para manter a fluidez; o fotograma final é completo.
+- O modo **atlas** (cores por tecido) continua a ser o mais claro para planear — o realista é para explicar e ensinar.
+
 ### Fusão de imagem e radioterapia
 
 - **2.ª série** (RM, PET, outra TAC — pasta, ficheiros ou PACS com "abrir como 2.ª série"): se partilhar o
@@ -214,7 +225,7 @@ src/ai/                   manifesto, pré-processamento e janela deslizante (nnU
 tools/export_nnunet_onnx.py  exportação de modelos nnU-Net / TotalSegmentator para ONNX
 src/core/phantom.ts       fantoma sintético de cabeça e pescoço (HU) para demonstração/testes
 src/worker/               processamento pesado num Web Worker (UI sempre fluida)
-src/viewer/               cena 3D (three.js) e vistas 2D
+src/viewer/               cena 3D (three.js) e vistas 2D; realism.ts: materiais realistas procedimentais
 src/ui/                   painéis: retalhos, fíbula, mandíbula, IA, via aérea, oncologia, reconstrução, hospital, bloco/RA/doente, fusão/dose
 scripts/                  testes de fumo no browser (Playwright)
 tests/                    testes unitários (vitest) e fixtures DICOM comprimidas
