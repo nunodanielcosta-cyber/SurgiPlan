@@ -14,6 +14,9 @@ const list = (d) => fs.readdirSync(d).map((f) => path.join(d, f));
   const idle = (t = 400000) => page.waitForFunction(() => { const s = window.surgiplan?.state; return s && s.labels && document.getElementById('busy').classList.contains('hidden'); }, null, { timeout: t });
   await page.setInputFiles('#in-files', list(dir));
   await idle();
+  await page.click('text=Oblíqua').catch(() => {});
+  await page.waitForTimeout(800);
+  await page.screenshot({ path: path.join(out, 'fusion-before.png') });
   await page.setInputFiles('#fu-files', list(secDir));
   await page.waitForFunction(() => /NMI/.test(document.getElementById('fu-reg-info').textContent), null, { timeout: 300000 });
   console.log('info:', (await page.textContent('#fu-info')).replace(/\s+/g, ' '));
@@ -41,6 +44,15 @@ const list = (d) => fs.readdirSync(d).map((f) => path.join(d, f));
   await page.click('#fu-dose-iso');
   await page.waitForTimeout(1500);
   await page.screenshot({ path: path.join(out, 'fusion-dose.png') });
+  await page.click('text=Oblíqua').catch(() => {});
+  await page.waitForTimeout(800);
+  await page.screenshot({ path: path.join(out, 'fusion-dose-obl.png') });
+  console.log('isodose bbox (mm):', await page.evaluate(() => {
+    const f = window.surgiplan.fusionTool, v = window.surgiplan.state.volume, d = f.dose.data, [nx, ny] = v.dims;
+    const mn = [1e9, 1e9, 1e9], mx = [-1e9, -1e9, -1e9];
+    for (let i = 0; i < d.length; i++) if (d[i] >= 60) { const p = [i % nx, Math.floor(i / nx) % ny, Math.floor(i / nx / ny)]; for (let a = 0; a < 3; a++) { mn[a] = Math.min(mn[a], p[a]); mx[a] = Math.max(mx[a], p[a]); } }
+    return mn.map((x, a) => ((mx[a] - x + 1) * v.spacing[a]).toFixed(0)).join(' × ');
+  }));
   console.log('DVH svg:', await page.locator('#fu-dvh svg').count());
   console.log(ok ? 'REGISTO OK' : 'REGISTO FORA DA TOLERÂNCIA');
   console.log('erros:', errors.length ? errors : 'nenhum');
