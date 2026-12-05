@@ -581,6 +581,11 @@
             <div class="wl-logo"><svg viewBox="0 0 32 32" aria-hidden="true"><defs><linearGradient id="lg" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#5ec8ff"/><stop offset="1" stop-color="#2dd4bf"/></linearGradient></defs><rect x="1" y="1" width="30" height="30" rx="8" fill="url(#lg)"/><path d="M16 7c-4.4 0-7.5 3.3-7.5 7.6 0 2.6 1.1 4.4 2.6 5.7V24a1 1 0 0 0 1 1h7.8a1 1 0 0 0 1-1v-2.2c1.2-.3 2.1-1.3 2.1-2.6v-1.6l1.3-.6c.4-.2.5-.6.3-1l-1.6-2.8C22.8 9.8 19.8 7 16 7Z" fill="none" stroke="#06202b" stroke-width="1.8" stroke-linejoin="round"/><path d="M13 14.5h5M15.5 12v5" stroke="#06202b" stroke-width="1.8" stroke-linecap="round"/></svg></div>
             <h2>Planeamento cirúrgico de cabeça e pescoço</h2>
             <p class="wl-lead">Abra a TAC ou a RM do doente para criar o modelo 3D com pele, gordura, músculo, osso e via aérea.</p>
+            <div id="wl-recover" class="wl-recover hidden">
+              <div><b>Recuperar o trabalho anterior</b><span class="rc-desc"></span></div>
+              <button id="rc-open" class="btn primary">Recuperar</button>
+              <button id="rc-discard" class="btn">Descartar</button>
+            </div>
             <button class="wl-main" data-click="in-dir"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v1H3Z"/><path d="M3 10h18l-1.6 7.4A2 2 0 0 1 17.4 19H5a2 2 0 0 1-2-2Z"/></svg><span><b>Abrir pasta DICOM</b><small>Recomendado — CD do exame ou exportação do PACS</small></span></button>
             <div class="wl-grid">
               <button data-click="in-files"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 3H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9Z"/><path d="M14 3v6h6"/></svg><span>Ficheiros DICOM</span></button>
@@ -595,7 +600,7 @@
             <p class="wl-legal">Protótipo de investigação — não é um dispositivo médico certificado. Os dados ficam no seu computador.</p>
           </div>
         </div>
-        <div id="statusbar"><span id="orient"></span><span id="st-mode"></span><span id="st-vol"></span></div>
+        <div id="statusbar"><span id="orient"></span><span id="st-mode"></span><span id="st-save"></span><span id="st-vol"></span></div>
         <div id="help-pop" class="hidden">
           <div class="hp-head"><b>Ajuda rápida</b><button class="icon-btn" id="help-close" title="Fechar">✕</button></div>
           <ol class="hp-flow">

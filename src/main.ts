@@ -31,6 +31,7 @@ import type { SeriesRefs } from './core/dicom';
 import { labelAt as aiLabelAt, type ModelGrid } from './ai/preprocess';
 import type { ModelManifest } from './ai/manifest';
 import { packPlan, rleDecode, rleEncode, unpackPlan, volumeChecksum } from './core/planFile';
+import { clearAutosave, readAutosave, readAutosaveInfo, workSignature, writeAutosave } from './core/autosave';
 import {
   assessDiff, defaultColor, MAX_STRUCTURES, prettyName, regionGrow, seedStats, STRUCT_CODE_OFFSET,
   type StructureAlert, type StructureDef,
@@ -1056,15 +1057,9 @@ const INPUTS_SAVED = [
   'fb-diam', 'fb-seg', 'fb-min', 'fb-maxdev', 'fb-offset', 'g-tol', 'g-radius',
 ];
 
-async function savePlan() {
-  const vol = state.volume;
-  if (!vol || !state.labels) {
-    toast('Nada para guardar: carregue uma TAC/RM.');
-    return;
-  }
-  setBusy(1, 'A guardar o plano…');
-  try {
-    const includeImage = ($('plan-img') as HTMLInputElement).checked;
+/** Empacota o estado atual num ficheiro .surgiplan. */
+async function buildPlan(includeImage: boolean): Promise<Uint8Array> {
+    const vol = state.volume!;
     const p = state.params!;
     const meta = {
       app: 'SurgiPlan',
@@ -1089,7 +1084,7 @@ async function savePlan() {
       refs: state.refs,
       landmarks: state.landmarks,
     };
-    const blocks: Record<string, Uint8Array | Int32Array | Int16Array | Float32Array> = { labels: rleEncode(state.labels) };
+    const blocks: Record<string, Uint8Array | Int32Array | Int16Array | Float32Array> = { labels: rleEncode(state.labels!) };
     if (state.structs) blocks.structs = rleEncode(state.structs);
     state.history.forEach((h, i) => {
       blocks[`h${i}i`] = h.diff.indices;
@@ -1097,7 +1092,19 @@ async function savePlan() {
       blocks[`h${i}a`] = h.diff.after;
     });
     if (includeImage) blocks.image = vol.modality === 'CT' ? Int16Array.from(vol.data, (v) => Math.max(-32768, Math.min(32767, Math.round(v)))) : vol.data;
-    const buf = await packPlan(meta, blocks);
+    return packPlan(meta, blocks);
+}
+
+async function savePlan() {
+  const vol = state.volume;
+  if (!vol || !state.labels) {
+    toast('Nada para guardar: carregue uma TAC/RM.');
+    return;
+  }
+  setBusy(1, 'A guardar o plano…');
+  try {
+    const includeImage = ($('plan-img') as HTMLInputElement).checked;
+    const buf = await buildPlan(includeImage);
     const a = document.createElement('a');
     a.href = URL.createObjectURL(new Blob([buf], { type: 'application/octet-stream' }));
     const stamp = new Date().toISOString().slice(0, 16).replace(/[:T]/g, '-');
@@ -1112,10 +1119,11 @@ async function savePlan() {
   }
 }
 
-async function openPlan(file: File) {
-  setBusy(1, 'A abrir o plano…');
+async function openPlan(file: File | Uint8Array, recovered = false) {
+  setBusy(1, recovered ? 'A recuperar o trabalho…' : 'A abrir o plano…');
   try {
-    const { meta, blocks } = await unpackPlan<any>(new Uint8Array(await file.arrayBuffer()));
+    const bytes = file instanceof Uint8Array ? file : new Uint8Array(await file.arrayBuffer());
+    const { meta, blocks } = await unpackPlan<any>(bytes);
     if (meta.app !== 'SurgiPlan') throw new Error('Ficheiro não reconhecido.');
     const mv = meta.volume;
     const params = Object.fromEntries(Object.entries(meta.segParams).map(([k, v]) => [k, numJson(v as number | string)])) as unknown as SegParams;
@@ -1189,13 +1197,79 @@ async function openPlan(file: File) {
     renderLog();
     drawOverlay();
     updateToolUI();
-    toast(`Plano aberto (${new Date(meta.saved).toLocaleString('pt-PT')}).`, true);
+    autosaveSig = workSignature(state);
+    toast(`${recovered ? 'Trabalho recuperado' : 'Plano aberto'} (${new Date(meta.saved).toLocaleString('pt-PT')}).`, true);
   } catch (e) {
     toast(`Não foi possível abrir o plano: ${(e as Error).message}`);
   } finally {
     setBusy(-1);
   }
 }
+
+// ---------------------------------------------------------------- gravação automática
+let autosaveSig = '';
+let autosaveTimer: ReturnType<typeof setTimeout> | null = null;
+let autosaving = false;
+
+/** Agenda a gravação automática quando há trabalho novo (operações, notas, estruturas, medições). */
+function scheduleAutosave(delayMs = 4000) {
+  if (!state.volume || !state.labels) return;
+  const sig = workSignature(state);
+  // só há trabalho a proteger depois de uma operação, nota ou medição do utilizador
+  if (sig === autosaveSig || !(state.history.length || state.notes.length || state.measurements.length)) return;
+  if (autosaveTimer) clearTimeout(autosaveTimer);
+  autosaveTimer = setTimeout(() => void autosaveNow(), delayMs);
+}
+
+async function autosaveNow() {
+  autosaveTimer = null;
+  if (autosaving || !state.volume || !state.labels) return;
+  const sig = workSignature(state);
+  if (sig === autosaveSig) return;
+  autosaving = true;
+  try {
+    const buf = await buildPlan(true);
+    await writeAutosave({ saved: new Date().toISOString(), description: state.volume.description, operations: state.history.filter((h) => !h.undone).length + state.notes.length }, buf);
+    autosaveSig = sig;
+    $('st-save').textContent = `Gravado automaticamente às ${new Date().toLocaleTimeString('pt-PT', { hour: '2-digit', minute: '2-digit' })}`;
+  } catch (e) {
+    $('st-save').textContent = 'Gravação automática indisponível';
+    console.warn('autosave', e);
+  } finally {
+    autosaving = false;
+  }
+}
+
+async function showRecovery() {
+  const info = await readAutosaveInfo();
+  const el = $('wl-recover');
+  if (!info) return el.classList.add('hidden');
+  el.classList.remove('hidden');
+  el.querySelector('.rc-desc')!.textContent = `${info.description} · ${new Date(info.saved).toLocaleString('pt-PT', { dateStyle: 'short', timeStyle: 'short' })} · ${info.operations} operação(ões)`;
+}
+
+$('rc-open').onclick = async () => {
+  try {
+    const buf = await readAutosave();
+    if (!buf) throw new Error('não encontrado');
+    $('wl-recover').classList.add('hidden');
+    await openPlan(buf, true);
+  } catch (e) {
+    toast(`Não foi possível recuperar: ${(e as Error).message}`);
+  }
+};
+$('rc-discard').onclick = async () => {
+  await clearAutosave();
+  $('wl-recover').classList.add('hidden');
+  toast('Trabalho gravado automaticamente descartado.');
+};
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState === 'hidden' && autosaveTimer) {
+    clearTimeout(autosaveTimer);
+    void autosaveNow();
+  }
+});
+void showRecovery();
 
 // ---------------------------------------------------------------- camadas
 function renderLayers() {
@@ -1669,6 +1743,7 @@ function resetAll() {
 }
 
 function renderLog() {
+  scheduleAutosave();
   setDone({
     exame: !!state.labels,
     anatomia: state.structDefs.length > 0,
