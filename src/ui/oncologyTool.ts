@@ -82,10 +82,16 @@ export class OncologyTool {
   }
 
   /** Pinta (ou apaga) uma esfera à volta do voxel ijk. */
-  paint(ijk: Vec3) {
+  /** Raio do pincel (mm); com o Apple Pencil varia com a pressão (0,5 = raio indicado). */
+  brushRadius(pressure = 0.5, pen = false): number {
+    const r = Number(($('on-radius') as HTMLInputElement).value) || 3;
+    return pen ? r * Math.max(0.3, Math.min(1.7, 0.3 + 1.4 * pressure)) : r;
+  }
+
+  paint(ijk: Vec3, pressure = 0.5, pen = false) {
     const v = this.d.volume(), st = this.d.structs(), ctx = this.d.ctx();
     if (!v || !st || !ctx || !this.brushTarget) return;
-    const r = Number(($('on-radius') as HTMLInputElement).value) || 3;
+    const r = this.brushRadius(pressure, pen);
     const erase = ($('on-erase') as HTMLInputElement).checked;
     const [nx, ny, nz] = v.dims;
     const soft = new Set(this.d.defs().filter((s) => s.source === 'níveis').map((s) => s.id));

@@ -9,6 +9,7 @@ fs.mkdirSync(out, { recursive: true });
 const TESTS = [
   ['smoke-e2e', [out]],
   ['e2e-autosave', []],
+  ['e2e-pencil', [out]],
   ['e2e-structs', [out]],
   ['e2e-flap', [out]],
   ['e2e-fibula', [out]],

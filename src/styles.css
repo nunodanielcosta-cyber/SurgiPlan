@@ -452,3 +452,9 @@ html[lang='en'] .lg-pt, html:not([lang='en']) .lg-en { display: none; }
   input[type='range'] { min-height: 32px; }
   input[type='checkbox'] { width: 20px; height: 20px; }
 }
+
+/* pincel nas vistas 2D e Apple Pencil */
+#brush-cursor { position: fixed; z-index: 30; pointer-events: none; border-radius: 50%; border: 1.5px solid #ff6b6b; box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.6); background: rgba(255, 107, 107, 0.12); }
+#brush-cursor.erase { border-color: #e5e7eb; background: rgba(229, 231, 235, 0.1); border-style: dashed; }
+#brush-cursor.hidden { display: none; }
+#slices canvas, #viewport canvas { touch-action: none; }

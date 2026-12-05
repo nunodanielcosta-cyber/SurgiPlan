@@ -74,6 +74,18 @@ thread. `npm run build` continua a gerar `dist/` completo (WebGPU + multi-thread
 - **Privacidade e aviso legal** — na ajuda e no ecrã inicial.
 - **Precisão no relatório** — o relatório indica a grelha de trabalho, o píxel e a distância entre cortes da
   aquisição, a incerteza das distâncias (± 1 voxel efetivo) e a de cada volume (maior nas estruturas pequenas).
+- **Vários núcleos** — a leitura DICOM, a separação dos tecidos (transformada de distância e filtro gaussiano
+  por linhas) e as malhas 3D são repartidas por vários workers (até 8). Com isolamento de origem a memória é
+  partilhada (SharedArrayBuffer); sem ele, cada worker recebe a sua parte. O resultado é idêntico ao de 1 núcleo.
+- **Definições automáticas por aparelho** — a app deteta núcleos, memória e GPU e escolhe a qualidade inicial
+  (Alta só em aparelhos potentes, p. ex. iPad M‑series ou computador recente). Se uma abertura anterior não
+  terminou (falta de memória), a qualidade desce automaticamente um nível.
+- **Painel de desempenho** — na etapa Exame: aparelho detetado, núcleos a usar (automático ou fixo), tempo de
+  cada passo e exportação de um relatório de desempenho.
+- **Apple Pencil / caneta** — no pincel 2D a pressão altera o tamanho do pincel e os traços são contínuos (todos
+  os eventos intermédios); ao pairar mostra-se o cursor com o tamanho real. Na vista 3D, ao pairar mostra-se o
+  ponto da superfície onde vai cair o clique; na incisão e na região a caneta desenha um traço contínuo
+  (um ponto a cada 3–5 mm) enquanto os dedos continuam a rodar o modelo. Toques da palma são ignorados.
 
 ## Fluxo de trabalho
 

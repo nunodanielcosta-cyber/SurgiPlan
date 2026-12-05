@@ -595,6 +595,30 @@ export class Viewer3D {
     this.needsRender = true;
   }
 
+  private hoverMark: THREE.Mesh | null = null;
+  /** Marcador de pré-visualização (ex.: Apple Pencil a pairar sobre o modelo); null esconde. */
+  setHover(p: Vec3 | null, color = 0xffffff) {
+    if (!this.hoverMark) {
+      const m = new THREE.Mesh(new THREE.SphereGeometry(1.4, 16, 10), new THREE.MeshBasicMaterial({ color, depthTest: false, transparent: true, opacity: 0.85 }));
+      m.renderOrder = 102;
+      m.visible = false;
+      this.patient.add(m);
+      this.hoverMark = m;
+    }
+    const m = this.hoverMark;
+    if (!p) {
+      if (m.visible) {
+        m.visible = false;
+        this.needsRender = true;
+      }
+      return;
+    }
+    (m.material as THREE.MeshBasicMaterial).color.setHex(color);
+    m.position.set(p[0], p[1], p[2]);
+    m.visible = true;
+    this.needsRender = true;
+  }
+
   addPoints(pts: Vec3[], color: number, radius = 1.6) {
     const geo = new THREE.SphereGeometry(radius, 12, 8);
     const mat = new THREE.MeshBasicMaterial({ color, depthTest: false, transparent: true });

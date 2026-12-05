@@ -12,7 +12,7 @@ import { percentile, type Vec3, type Volume } from './core/volume';
 import type { SeriesSummary } from './core/dicom';
 import type { WorkerRequest, WorkerResponse } from './worker/protocol';
 import { Viewer3D } from './viewer/viewer3d';
-import { SliceView, type Axis } from './viewer/sliceView';
+import { SliceView, screenScale, type PickInfo, type Axis } from './viewer/sliceView';
 import { PHANTOM_STRUCTURES } from './core/phantom';
 import { FlapTool } from './ui/flapTool';
 import { FibulaTool } from './ui/fibulaTool';
@@ -602,9 +602,9 @@ const fibulaTool = new FibulaTool({
   },
 });
 const sliceViews: Record<Axis, SliceView> = {
-  axial: new SliceView($('c-axial') as HTMLCanvasElement, 'axial', (ijk) => slicePick(ijk)),
-  coronal: new SliceView($('c-coronal') as HTMLCanvasElement, 'coronal', (ijk) => slicePick(ijk)),
-  sagittal: new SliceView($('c-sagittal') as HTMLCanvasElement, 'sagittal', (ijk) => slicePick(ijk)),
+  axial: new SliceView($('c-axial') as HTMLCanvasElement, 'axial', (ijk, info) => slicePick(ijk, info), (ijk, e) => brushHover('axial', ijk, e)),
+  coronal: new SliceView($('c-coronal') as HTMLCanvasElement, 'coronal', (ijk, info) => slicePick(ijk, info), (ijk, e) => brushHover('coronal', ijk, e)),
+  sagittal: new SliceView($('c-sagittal') as HTMLCanvasElement, 'sagittal', (ijk, info) => slicePick(ijk, info), (ijk, e) => brushHover('sagittal', ijk, e)),
 };
 
 function editCtx(): EditContext | null {
@@ -985,9 +985,38 @@ async function importNifti(files: File[]) {
 }
 
 /** Clique numa vista 2D: no modo "crescimento" define a semente; senão move o cursor. */
-function slicePick(ijk: Vec3) {
+/** Cursor do pincel nas vistas 2D (rato ou Apple Pencil a pairar), do tamanho real do pincel. */
+function brushHover(axis: Axis, ijk: Vec3 | null, e: PointerEvent) {
+  const el = $('brush-cursor');
+  if (state.mode !== 'brush' || !ijk || !state.volume) {
+    el.classList.add('hidden');
+    return;
+  }
+  const pen = e.pointerType === 'pen';
+  const r = oncologyTool.brushRadius(pen && e.pressure > 0 ? e.pressure : 0.5, pen);
+  const d = ((2 * r) / state.volume.spacing[0]) * screenScale(sliceViews[axis]);
+  el.classList.remove('hidden');
+  el.classList.toggle('erase', ($('on-erase') as HTMLInputElement).checked);
+  Object.assign(el.style, { width: `${d}px`, height: `${d}px`, left: `${e.clientX - d / 2}px`, top: `${e.clientY - d / 2}px` });
+}
+
+let lastBrush: Vec3 | null = null;
+function slicePick(ijk: Vec3, info: PickInfo = { pressure: 0.5, pen: false, first: true }) {
   if (state.mode === 'brush') {
-    oncologyTool.paint(ijk.map((x) => Math.round(x)) as Vec3);
+    const p = ijk.map((x) => Math.round(x)) as Vec3;
+    // traço contínuo: preenche o intervalo entre eventos (movimentos rápidos do lápis ou do dedo)
+    const vol = state.volume!;
+    const stepVox = Math.max(1, (oncologyTool.brushRadius(info.pressure, info.pen) / vol.spacing[0]) * 0.5);
+    if (!info.first && lastBrush) {
+      const d = Math.hypot(p[0] - lastBrush[0], p[1] - lastBrush[1], p[2] - lastBrush[2]);
+      const n = Math.floor(d / stepVox);
+      for (let s = 1; s < n; s++) {
+        const t = s / n;
+        oncologyTool.paint(lastBrush.map((a, i) => Math.round(a + (p[i] - a) * t)) as Vec3, info.pressure, info.pen);
+      }
+    }
+    oncologyTool.paint(p, info.pressure, info.pen);
+    lastBrush = p;
     renderSlices();
     return;
   }
@@ -1499,6 +1528,8 @@ function cancelTool() {
 
 function setMode(m: Mode) {
   state.mode = m;
+  viewer.setHover(null);
+  $('brush-cursor').classList.add('hidden');
   state.points = [];
   state.seed = null;
   growPreview = null;
@@ -1792,10 +1823,82 @@ function renderLog() {
 // ---------------------------------------------------------------- interação 3D
 let down: { x: number; y: number } | null = null;
 const canvas3d = viewer.renderer.domElement;
-canvas3d.addEventListener('pointerdown', (e) => {
-  if (e.button === 0) down = { x: e.clientX, y: e.clientY };
+// ---- Apple Pencil (e rato): pré-visualização ao pairar e traçado contínuo da incisão/região
+const HOVER_MODES = new Set<Mode>(['incision', 'region', 'measure', 'fibula', 'mandible', 'flap', 'landmark', 'pivot']);
+const STROKE_MODES = new Set<Mode>(['incision', 'region']);
+let hoverRaf = 0;
+let hoverEv: PointerEvent | null = null;
+let penStroke: { last: Vec3 } | null = null;
+let lastPen3d = -1e9;
+
+function surfaceHit(e: PointerEvent) {
+  const ctx = editCtx();
+  if (!ctx) return null;
+  const ray = viewer.rayFromEvent(e);
+  if (state.mode === 'mandible') return raymarch(ctx, ray.from, ray.dir, { pickable: new Set([LABEL_BONE, LABEL_RECON]), clipTest });
+  return raymarch(ctx, ray.from, ray.dir, pickOptions());
+}
+
+canvas3d.addEventListener('pointermove', (e) => {
+  if (e.pointerType === 'pen') lastPen3d = performance.now();
+  if (penStroke) {
+    // traço com o lápis: um ponto a cada ~3 mm (região: ~5 mm) ao longo da pele
+    const step = state.mode === 'region' ? 5 : 3;
+    for (const ce of typeof e.getCoalescedEvents === 'function' && e.getCoalescedEvents().length ? e.getCoalescedEvents() : [e]) {
+      const hit = surfaceHit(ce);
+      if (!hit) continue;
+      if (Math.hypot(hit.p[0] - penStroke.last[0], hit.p[1] - penStroke.last[1], hit.p[2] - penStroke.last[2]) >= step) {
+        state.points.push(hit);
+        penStroke.last = hit.p;
+      }
+    }
+    drawOverlay();
+    updateToolUI();
+    return;
+  }
+  if (e.buttons !== 0 || !HOVER_MODES.has(state.mode) || e.pointerType === 'touch') return;
+  hoverEv = e;
+  if (!hoverRaf)
+    hoverRaf = requestAnimationFrame(() => {
+      hoverRaf = 0;
+      const h = hoverEv && HOVER_MODES.has(state.mode) ? surfaceHit(hoverEv) : null;
+      viewer.setHover(h ? h.p : null, state.mode === 'region' ? 0x4fe3ff : state.mode === 'measure' ? 0xffd84f : 0xff4fd8);
+    });
 });
+canvas3d.addEventListener('pointerleave', () => viewer.setHover(null));
+
+canvas3d.addEventListener('pointerdown', (e) => {
+  // rejeição da palma enquanto se usa o lápis
+  if (e.pointerType === 'touch' && performance.now() - lastPen3d < 1500 && STROKE_MODES.has(state.mode)) {
+    down = null;
+    return;
+  }
+  if (e.button === 0) down = { x: e.clientX, y: e.clientY };
+  if (e.pointerType === 'pen' && e.button === 0 && STROKE_MODES.has(state.mode)) {
+    lastPen3d = performance.now();
+    const hit = surfaceHit(e);
+    if (!hit) return;
+    viewer.controls.enabled = false; // o lápis desenha; os dedos continuam a rodar o modelo
+    viewer.setHover(null);
+    state.points.push(hit);
+    penStroke = { last: hit.p };
+    drawOverlay();
+    updateToolUI();
+  }
+});
+const endPenStroke = () => {
+  if (!penStroke) {
+    viewer.controls.enabled = true;
+    return false;
+  }
+  penStroke = null;
+  viewer.controls.enabled = true;
+  down = null;
+  return true;
+};
+canvas3d.addEventListener('pointercancel', () => endPenStroke());
 canvas3d.addEventListener('pointerup', (e) => {
+  if (endPenStroke()) return;
   if (!down || e.button !== 0) return;
   const moved = Math.hypot(e.clientX - down.x, e.clientY - down.y);
   down = null;

@@ -65,30 +65,57 @@ const labelRGB = new Map<number, [number, number, number]>(
  * Vista 2D (MPR). Convenção radiológica: na axial e coronal a direita do doente
  * fica à esquerda do ecrã; na axial o anterior fica em cima; na sagital o anterior à esquerda.
  */
+/** Dados do toque/clique: pressão do lápis (0–1; 0,5 no rato e no dedo). */
+export interface PickInfo {
+  pressure: number;
+  pen: boolean;
+  /** primeiro ponto do traço */
+  first: boolean;
+}
+
+let lastPen = -1e9;
+
 export class SliceView {
   private ctx: CanvasRenderingContext2D;
   private img: ImageData | null = null;
   constructor(
     readonly canvas: HTMLCanvasElement,
     readonly axis: Axis,
-    private onPick: (ijk: Vec3) => void,
+    private onPick: (ijk: Vec3, info: PickInfo) => void,
+    private onHover?: (ijk: Vec3 | null, ev: PointerEvent) => void,
   ) {
     this.ctx = canvas.getContext('2d')!;
-    let dragging = false;
-    const handle = (ev: PointerEvent) => {
+    let dragging: string | null = null;
+    const toIjk = (ev: PointerEvent) => {
       const r = canvas.getBoundingClientRect();
       const u = ((ev.clientX - r.left) / r.width) * canvas.width;
       const v = ((ev.clientY - r.top) / r.height) * canvas.height;
-      const ijk = this.lastState ? this.uvToIjk(u, v, this.lastState) : null;
-      if (ijk) this.onPick(ijk);
+      return this.lastState ? this.uvToIjk(u, v, this.lastState) : null;
+    };
+    const handle = (ev: PointerEvent, first: boolean) => {
+      // o lápis gera eventos intermédios (até 240 Hz): usa-os todos para um traço contínuo
+      const evs = !first && typeof ev.getCoalescedEvents === 'function' ? ev.getCoalescedEvents() : [ev];
+      for (const e of evs.length ? evs : [ev]) {
+        const ijk = toIjk(e);
+        if (ijk) this.onPick(ijk, { pressure: e.pointerType === 'pen' ? e.pressure : 0.5, pen: e.pointerType === 'pen', first: first && e === ev });
+      }
     };
     canvas.addEventListener('pointerdown', (e) => {
-      dragging = true;
+      // rejeição da palma: com o lápis em uso, o toque com a mão não pinta
+      if (e.pointerType === 'touch' && performance.now() - lastPen < 1500) return;
+      if (e.pointerType === 'pen') lastPen = performance.now();
+      dragging = e.pointerType;
       canvas.setPointerCapture(e.pointerId);
-      handle(e);
+      handle(e, true);
     });
-    canvas.addEventListener('pointermove', (e) => dragging && handle(e));
-    canvas.addEventListener('pointerup', () => (dragging = false));
+    canvas.addEventListener('pointermove', (e) => {
+      if (e.pointerType === 'pen') lastPen = performance.now();
+      if (dragging && dragging === e.pointerType) handle(e, false);
+      else if (!dragging) this.onHover?.(toIjk(e), e);
+    });
+    canvas.addEventListener('pointerup', () => (dragging = null));
+    canvas.addEventListener('pointercancel', () => (dragging = null));
+    canvas.addEventListener('pointerleave', (e) => !dragging && this.onHover?.(null, e));
   }
 
   private lastState: SliceState | null = null;
@@ -226,4 +253,10 @@ export class SliceView {
   sliceAxis(): 0 | 1 | 2 {
     return this.axes().w;
   }
+}
+
+/** Píxeis de ecrã por voxel nesta vista (para desenhar o cursor do pincel). */
+export function screenScale(view: SliceView): number {
+  const r = view.canvas.getBoundingClientRect();
+  return view.canvas.width ? r.width / view.canvas.width : 1;
 }

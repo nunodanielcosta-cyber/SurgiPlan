@@ -407,4 +407,18 @@ export const EN: Record<string, string> = {
   'Músculo / partes moles': 'Muscle / soft tissue',
   'Via aérea / seios': 'Airway / sinuses',
   'Reconstrução planeada': 'Planned reconstruction',
+  // ---- desempenho
+  'Desempenho deste aparelho': 'Performance on this device',
+  'Núcleos para cálculo': 'Cores for computing',
+  '1 (sem paralelo)': '1 (no parallelism)',
+  'Abra um exame para ver os tempos de cada passo.': 'Open a scan to see how long each step takes.',
+  'Exportar relatório de desempenho': 'Export performance report',
+  'Ler DICOM e criar o volume': 'Read DICOM and build the volume',
+  'Gerar a demonstração': 'Generate the demo',
+  'Separar os tecidos': 'Separate the tissues',
+  'Malhas 3D dos tecidos': 'Tissue 3D meshes',
+  'Malhas 3D das estruturas': 'Structure 3D meshes',
+  'Distâncias às estruturas críticas': 'Distances to critical structures',
+  'Registo de imagens': 'Image registration',
+  'Preparar a imagem para a IA': 'Prepare the image for AI',
 };
