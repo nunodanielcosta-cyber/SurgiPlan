@@ -123,6 +123,26 @@
           <p class="muted small" id="seg-hint"></p>
         </section>
 
+        <section class="card" data-tab="exame" data-noexam>
+          <details id="perf-panel" class="ai">
+            <summary>Desempenho deste aparelho</summary>
+            <p id="perf-device" class="muted small"></p>
+            <div class="row">
+              <span class="lbl">Núcleos para cálculo</span>
+              <select id="perf-threads">
+                <option value="0">Automático</option>
+                <option value="1">1 (sem paralelo)</option>
+                <option value="2">2</option>
+                <option value="4">4</option>
+                <option value="6">6</option>
+                <option value="8">8</option>
+              </select>
+            </div>
+            <table class="tbl" id="perf-table"><tr><td class="muted">Abra um exame para ver os tempos de cada passo.</td></tr></table>
+            <button class="btn" id="perf-export">Exportar relatório de desempenho</button>
+          </details>
+        </section>
+
         <section class="card" data-tab="anatomia">
           <h2>Camadas anatómicas</h2>
           <div id="layers"></div>

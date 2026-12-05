@@ -6,7 +6,8 @@ import { meshBody, meshLabel } from '../core/meshing';
 import { LABEL_SKIN } from '../core/labels';
 import { makePhantomWithStructures } from '../core/phantom';
 import { criticalDistance, readNiftiToGrid } from '../core/structures';
-import { segment } from '../core/segmentation';
+import { runSegOpSync, segmentAsync } from '../core/segmentation';
+import { ComputePool } from './pool';
 import { configureWasm } from '../core/codecs';
 import openjpegWasmUrl from '@cornerstonejs/codec-openjpeg/decodewasm?url';
 import charlsWasmUrl from '@cornerstonejs/codec-charls/decodewasm?url';
@@ -31,6 +32,15 @@ let seriesSlices: DicomSlice[] | null = null;
 let secVol: Volume | null = null;
 let doses: RTDose[] = [];
 
+/** processos de cálculo auxiliares (um por núcleo, menos este) */
+let threads = Math.max(1, Math.min(8, (navigator.hardwareConcurrency || 4) - 1));
+let pool: ComputePool | null = null;
+function getPool(): ComputePool | null {
+  if (threads < 2 || typeof Worker === 'undefined') return null;
+  if (!pool) pool = new ComputePool(threads);
+  return pool;
+}
+
 function rangeOf(d: Float32Array): { lo: number; hi: number; max: number } {
   const s: number[] = [];
   let max = -Infinity;
@@ -45,6 +55,16 @@ ctx.onmessage = async (ev: MessageEvent<WorkerRequest>) => {
   const progress = (message: string) => post({ id: req.id, type: 'progress', message });
   try {
     switch (req.type) {
+      case 'config': {
+        if (req.threads > 0 && req.threads !== threads) {
+          threads = Math.max(1, Math.min(8, req.threads));
+          pool?.terminate();
+          pool = null;
+        }
+        const p = getPool();
+        post({ id: req.id, type: 'config', threads: p ? p.size : 1, shared: !!p?.shared });
+        break;
+      }
       case 'phantom': {
         progress('A gerar fantoma de demonstração…');
         seriesSampler = null;
@@ -57,15 +77,22 @@ ctx.onmessage = async (ev: MessageEvent<WorkerRequest>) => {
         const slices: DicomSlice[] = [];
         const warnings: string[] = [];
         let compressedError: string | null = null;
-        for (let i = 0; i < req.files.length; i++) {
-          if (i % 25 === 0) progress(`A ler DICOM… ${i}/${req.files.length}`);
-          try {
-            const s = await parseDicomSlice(req.files[i]);
-            if (s) slices.push(s);
-          } catch (e) {
-            compressedError = (e as Error).message;
+        const p = getPool();
+        if (p && req.files.length >= 16) {
+          // leitura e descompressão repartidas pelos núcleos
+          const r = await p.parse(req.files, (done) => progress(`A ler DICOM… ${done}/${req.files.length}`));
+          for (const s of r.slices) if (s) slices.push(s);
+          compressedError = r.error;
+        } else
+          for (let i = 0; i < req.files.length; i++) {
+            if (i % 25 === 0) progress(`A ler DICOM… ${i}/${req.files.length}`);
+            try {
+              const s = await parseDicomSlice(req.files[i]);
+              if (s) slices.push(s);
+            } catch (e) {
+              compressedError = (e as Error).message;
+            }
           }
-        }
         if (!slices.length) throw new Error(compressedError ?? 'Nenhuma imagem DICOM válida encontrada.');
         if (compressedError) warnings.push(`Alguns ficheiros foram ignorados: ${compressedError}`);
         const series = summarizeSeries(slices);
@@ -81,11 +108,29 @@ ctx.onmessage = async (ev: MessageEvent<WorkerRequest>) => {
         break;
       }
       case 'segment': {
-        const { labels, depth } = segment(req.volume, req.params, progress);
+        const p = getPool();
+        const vol = req.volume;
+        const { labels, depth } = await segmentAsync(vol, req.params, progress, async (o) => {
+          if (p?.shared) return o.op === 'blur' ? p.blur(o.data, vol.dims, o.sigma) : p.distance(o.seed, vol.dims, vol.spacing, o.maxDist);
+          return runSegOpSync(o, vol);
+        });
         post({ id: req.id, type: 'segmented', labels, depth }, [labels.buffer, depth.buffer]);
         break;
       }
       case 'mesh': {
+        const p = getPool();
+        if (p && req.ids.length > 1) {
+          progress(`A gerar ${req.ids.length} malhas 3D em ${Math.min(p.size, req.ids.length)} núcleos…`);
+          const { id: _id, type: _t, ids, ...base } = req;
+          const meshes = await p.meshes(base, ids, req.kind === 'tissue' ? [LABEL_SKIN] : []);
+          const transfer: Transferable[] = [];
+          for (const m of meshes) {
+            transfer.push(m.mesh.positions.buffer, m.mesh.normals.buffer, m.mesh.indices.buffer);
+            if (m.vertexLabels) transfer.push(m.vertexLabels.buffer);
+          }
+          post({ id: req.id, type: 'meshes', kind: req.kind, meshes }, transfer);
+          break;
+        }
         const visible = new Set(req.visibleStructs ?? []);
         const meshes = req.ids.map((id) => {
           progress(`A gerar malha 3D (${req.kind === 'struct' ? 'estrutura ' : ''}${id})…`);

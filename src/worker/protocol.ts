@@ -6,6 +6,7 @@ import type { SeriesRefs, SeriesSummary } from '../core/dicom';
 type Grid = { dims: Volume['dims']; spacing: Volume['spacing']; origin: Volume['origin'] };
 
 export type WorkerRequest =
+  | { id: number; type: 'config'; threads: number }
   | { id: number; type: 'phantom'; spacing: number }
   | { id: number; type: 'dicom'; files: ArrayBuffer[]; maxVoxels: number; seriesUID?: string }
   | { id: number; type: 'segment'; volume: Volume; params: SegParams }
@@ -62,6 +63,7 @@ export type WorkerResponse =
       structs?: Uint8Array;
       refs?: SeriesRefs;
     }
+  | { id: number; type: 'config'; threads: number; shared: boolean }
   | { id: number; type: 'segmented'; labels: Uint8Array; depth: Uint16Array }
   | { id: number; type: 'meshes'; kind: 'tissue' | 'struct'; meshes: { id: number; mesh: MeshData; vertexLabels?: Uint8Array }[] }
   | { id: number; type: 'nifti'; structs: Uint8Array; added: { id: number; rawName: string; voxels: number }[]; skipped: string[] }

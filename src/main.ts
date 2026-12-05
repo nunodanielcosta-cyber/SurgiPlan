@@ -1,5 +1,6 @@
 import { registerServiceWorker } from './pwa/register';
 import { getLang, initI18n } from './i18n/i18n';
+import { describeDevice, detectDevice, initialQuality, loadingFinished, loadingStarted, onTimes, perfReport, recordTime, rememberQuality, rememberThreads, savedThreads, timesTable, type DeviceInfo } from './ui/perf';
 import './styles.css';
 import { LABELS, LABEL_AIR, LABEL_BONE, LABEL_FAT, LABEL_RECON, LABEL_SKIN, LABEL_SOFT, type LabelDef } from './core/labels';
 import { defaultSegParams, type SegParams } from './core/segmentation';
@@ -85,10 +86,17 @@ function call<T extends WorkerResponse['type']>(
 ): Promise<Extract<WorkerResponse, { type: T }>> {
   const id = ++reqId;
   setBusy(1, busyMsg);
+  const t0 = performance.now();
   return new Promise<WorkerResponse>((resolve, reject) => {
     pending.set(id, { resolve, reject });
     worker.postMessage({ ...req, id }, transfer);
   })
+    .then((r) => {
+      const key = req.type === 'mesh' ? `mesh:${req.kind}` : req.type;
+      const detail = req.type === 'mesh' ? `${req.ids.length} malha(s)` : req.type === 'dicom' ? `${req.files.length} ficheiros` : '';
+      recordTime(key, performance.now() - t0, detail);
+      return r;
+    })
     .finally(() => setBusy(-1)) as Promise<Extract<WorkerResponse, { type: T }>>;
 }
 
@@ -631,6 +639,16 @@ async function readFiles(files: File[]) {
 
 async function loadDicom(seriesUID?: string) {
   if (!state.files.length) return;
+  // se a página fechar a meio (memória esgotada), a próxima abertura usa uma resolução mais baixa
+  loadingStarted(($('sel-quality') as HTMLSelectElement).value);
+  try {
+    await loadDicomInner(seriesUID);
+  } finally {
+    loadingFinished();
+  }
+}
+
+async function loadDicomInner(seriesUID?: string) {
   // envia cópias para poder voltar a escolher outra série
   const copies = state.files.map((b) => b.slice(0));
   const r = await call<'volume'>(
@@ -1866,6 +1884,7 @@ $('btn-phantom').onclick = () => loadPhantom().catch((e) => toast(e.message));
 ($('in-files') as HTMLInputElement).onchange = (e) => readFiles([...((e.target as HTMLInputElement).files ?? [])]).catch((er) => toast(er.message));
 ($('sel-series') as HTMLSelectElement).onchange = (e) => loadDicom((e.target as HTMLSelectElement).value).catch((er) => toast(er.message));
 ($('sel-quality') as HTMLSelectElement).onchange = () => {
+  rememberQuality(($('sel-quality') as HTMLSelectElement).value);
   if (state.files.length) loadDicom(($('sel-series') as HTMLSelectElement).value || undefined).catch((er) => toast(er.message));
 };
 $('btn-segment').onclick = () => runSegmentation();
@@ -2016,6 +2035,62 @@ vp.addEventListener('drop', async (e) => {
 $('orient').textContent = 'Frente: esq. do doente à dta. do ecrã · S ↑';
 initShell();
 initI18n();
+
+// ---------------------------------------------------------------- desempenho do aparelho
+let device: DeviceInfo | null = null;
+let computeInfo = { threads: 1, shared: false };
+async function configureThreads(n: number) {
+  const r = await new Promise<WorkerResponse>((resolve, reject) => {
+    const id = ++reqId;
+    pending.set(id, { resolve, reject });
+    worker.postMessage({ type: 'config', threads: n || Math.max(1, Math.min(8, (navigator.hardwareConcurrency || 4) - 1)), id });
+  });
+  if (r.type === 'config') computeInfo = { threads: r.threads, shared: r.shared };
+  if (device) $('perf-device').textContent = describeDevice(device, computeInfo.threads, computeInfo.shared);
+}
+function renderTimes() {
+  const rows = timesTable();
+  const tbl = $('perf-table');
+  tbl.innerHTML = '';
+  for (const r of rows) {
+    const tr = document.createElement('tr');
+    for (const c of r) {
+      const td = document.createElement('td');
+      td.textContent = c;
+      tr.appendChild(td);
+    }
+    tbl.appendChild(tr);
+  }
+}
+onTimes(renderTimes);
+($('perf-threads') as HTMLSelectElement).value = String(savedThreads());
+($('perf-threads') as HTMLSelectElement).onchange = (e) => {
+  const n = Number((e.target as HTMLSelectElement).value);
+  rememberThreads(n);
+  void configureThreads(n);
+};
+$('perf-export').onclick = () => {
+  if (!device) return;
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(new Blob([perfReport(device, computeInfo.threads, computeInfo.shared, $('st-vol').textContent || '—')], { type: 'text/plain' }));
+  a.download = 'surgiplan-desempenho.txt';
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 3000);
+};
+void detectDevice().then((d) => {
+  device = d;
+  const q = initialQuality(d);
+  const sel = $('sel-quality') as HTMLSelectElement;
+  if (!state.volume) sel.value = q.value;
+  if (q.note) toast(q.note);
+  // aparelho potente: renderização cinemática em qualidade alta
+  if (d.tier === 'alto') {
+    const cq = $('cine-q') as HTMLSelectElement;
+    cq.value = 'alta';
+    cq.dispatchEvent(new Event('change'));
+  }
+  void configureThreads(savedThreads());
+});
 registerServiceWorker();
 
 viewer.setPalette(state.defs);

@@ -1,5 +1,6 @@
 import { LABEL_AIR, LABEL_BONE, LABEL_FAT, LABEL_SKIN, LABEL_SOFT } from './labels';
 import { gaussianBlur3D, otsuThreshold, percentile, type Dims, type Vec3, type Volume } from './volume';
+import { distanceTransform } from './lineOps';
 
 export interface SegParams {
   /** Intensidade abaixo da qual é ar (limite corpo/exterior). */
@@ -227,10 +228,32 @@ export type Progress = (msg: string) => void;
  *  4. Classificação: via aérea, pele (casca), osso, gordura, músculo/partes moles.
  */
 export function segment(vol: Volume, params: SegParams, progress: Progress = () => {}): SegResult {
-  const { dims, spacing } = vol;
+  const it = segmentSteps(vol, params, progress);
+  let r = it.next();
+  while (!r.done) r = it.next(runSegOpSync(r.value, vol));
+  return r.value;
+}
+
+/** Operações pesadas pedidas pela segmentação (podem ser feitas em paralelo por quem a conduz). */
+export type SegOp = { op: 'blur'; data: Float32Array; sigma: number } | { op: 'dist'; seed: Uint8Array; maxDist: number };
+
+export function runSegOpSync(o: SegOp, vol: Volume): Float32Array {
+  return o.op === 'blur' ? gaussianBlur3D(o.data, vol.dims, o.sigma) : distanceTransform(o.seed, vol.dims, vol.spacing, o.maxDist);
+}
+
+/** Versão assíncrona: as operações pesadas são entregues a `run` (ex.: um conjunto de processos). */
+export async function segmentAsync(vol: Volume, params: SegParams, progress: Progress, run: (o: SegOp) => Promise<Float32Array>): Promise<SegResult> {
+  const it = segmentSteps(vol, params, progress);
+  let r = it.next();
+  while (!r.done) r = it.next(await run(r.value));
+  return r.value;
+}
+
+function* segmentSteps(vol: Volume, params: SegParams, progress: Progress): Generator<SegOp, SegResult, Float32Array> {
+  const { dims } = vol;
   const n = dims[0] * dims[1] * dims[2];
   progress('A suavizar intensidades…');
-  const v = params.preSmooth > 0 ? gaussianBlur3D(vol.data, dims, params.preSmooth) : vol.data;
+  const v = params.preSmooth > 0 ? yield { op: 'blur', data: vol.data, sigma: params.preSmooth } : vol.data;
 
   progress('A identificar o contorno corporal…');
   const raw = new Uint8Array(n);
@@ -241,7 +264,7 @@ export function segment(vol: Volume, params: SegParams, progress: Progress = () 
   if (params.closingMm > 0) {
     progress('Fecho morfológico (narinas, boca)…');
     const r = params.closingMm;
-    const dBody = chamferDistance(body0, dims, spacing, r + 2);
+    const dBody = yield { op: 'dist', seed: body0, maxDist: r + 2 };
     const dil = new Uint8Array(n);
     for (let i = 0; i < n; i++) dil[i] = dBody[i] <= r ? 1 : 0;
     // Fora do volume conta como "não dilatado": semeia também as faces do volume fora do corpo,
@@ -255,7 +278,7 @@ export function segment(vol: Volume, params: SegParams, progress: Progress = () 
           const border = i === 0 || j === 0 || k === 0 || i === nx - 1 || j === ny - 1 || k === nz - 1;
           notDil[q] = !dil[q] || (border && !body0[q]) ? 1 : 0;
         }
-    const dOut = chamferDistance(notDil, dims, spacing, r + 2);
+    const dOut = yield { op: 'dist', seed: notDil, maxDist: r + 2 };
     closed = new Uint8Array(n);
     for (let i = 0; i < n; i++) closed[i] = dOut[i] > r ? 1 : body0[i];
   }
@@ -269,7 +292,7 @@ export function segment(vol: Volume, params: SegParams, progress: Progress = () 
   for (let i = 0; i < n; i++) ext[i] = ext3[i] & ext2[i];
 
   progress('Mapa de profundidade a partir da pele…');
-  const dSkin = chamferDistance(ext, dims, spacing);
+  const dSkin = yield { op: 'dist', seed: ext, maxDist: Infinity };
   const depth = new Uint16Array(n);
   for (let i = 0; i < n; i++) depth[i] = Math.min(65535, Math.round(dSkin[i] * 10));
 
