@@ -24,12 +24,22 @@ let failed = 0;
 for (const [name, args] of TESTS) {
   if (only && !only.includes(name)) continue;
   const t0 = Date.now();
-  const r = spawnSync(process.execPath, [path.join(__dirname, name + '.cjs'), ...args], { encoding: 'utf8', timeout: 15 * 60 * 1000 });
-  const log = (r.stdout || '') + (r.stderr || '');
-  // cada teste imprime "errors: [...]" com os erros da consola do navegador
-  const m = log.match(/errors:?\s*(\[[^\]]*\])/);
-  const ok = r.status === 0 && (!m || /^\[\s*\]$/.test(m[1]));
-  console.log(`${ok ? '✔' : '✘'} ${name} (${((Date.now() - t0) / 1000).toFixed(0)} s)`);
+  const run = () => {
+    const r = spawnSync(process.execPath, [path.join(__dirname, name + '.cjs'), ...args], { encoding: 'utf8', timeout: 15 * 60 * 1000 });
+    const log = (r.stdout || '') + (r.stderr || '');
+    // cada teste imprime "errors: [...]" com os erros da consola do navegador
+    const m = log.match(/errors:?\s*(\[[^\]]*\])/);
+    return { ok: r.status === 0 && (!m || /^\[\s*\]$/.test(m[1])), log };
+  };
+  let { ok, log } = run();
+  // o WebGL por software dos servidores de CI é lento (capturas de ecrã podem expirar): repete uma vez
+  let retried = false;
+  if (!ok && process.env.CI) {
+    console.log(log.split('\n').slice(-15).join('\n'));
+    ({ ok, log } = run());
+    retried = true;
+  }
+  console.log(`${ok ? '✔' : '✘'} ${name} (${((Date.now() - t0) / 1000).toFixed(0)} s)${retried ? ' — repetido' : ''}`);
   if (!ok) {
     failed++;
     console.log(log.split('\n').slice(-40).join('\n'));
