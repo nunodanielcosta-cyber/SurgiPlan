@@ -50,6 +50,8 @@ export interface SeriesRefs {
   modality: string;
   study: Omit<DicomRef, 'sopClassUID' | 'sopInstanceUID'>;
   instances: { sopClassUID: string; sopInstanceUID: string; z: number }[];
+  /** tamanho do píxel da aquisição (mm) */
+  pixelMm?: number;
 }
 
 export function seriesRefs(slices: DicomSlice[]): SeriesRefs | null {
@@ -61,6 +63,7 @@ export function seriesRefs(slices: DicomSlice[]): SeriesRefs | null {
     modality: withRef[0].modality,
     study,
     instances: withRef.map((s) => ({ sopClassUID: s.ref!.sopClassUID, sopInstanceUID: s.ref!.sopInstanceUID, z: s.ipp[2] })),
+    pixelMm: Math.min(...withRef[0].pixelSpacing),
   };
 }
 

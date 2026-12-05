@@ -20,6 +20,8 @@ export interface HospitalDeps {
   busy: (on: boolean, msg?: string) => void;
 }
 
+import { accuracy, sliceSpacingFromPositions, volumeUncertainty } from '../core/accuracy';
+
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
 const CFG = 'surgiplan-pacs-v1';
 const esc = (s: string) => s.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]!);
@@ -198,7 +200,19 @@ export class HospitalTool {
     const defs = this.d.defs().filter((s) => this.d.structVolume(s.id) > 0);
     const st = refs?.study;
     const today = new Date().toLocaleDateString('pt-PT');
+    const nonDicom = /não DICOM/.test(v.description);
+    const sliceMm = refs ? sliceSpacingFromPositions(refs.instances.map((i) => i.z)) : undefined;
+    const acc = accuracy({ workSpacing: v.spacing, pixelMm: refs?.pixelMm, sliceMm, nonDicom });
+    const f1 = (x: number) => x.toLocaleString('pt-PT', { maximumFractionDigits: 1, minimumFractionDigits: 1 });
+    const precision = nonDicom
+      ? '<p class="warn"><b>Imagens não DICOM:</b> o tamanho e as densidades foram indicados à mão. As distâncias e os volumes são apenas indicativos e não devem ser usados para medições, guias de corte ou placas.</p>'
+      : `<table class="meta"><tr><td>Grelha de trabalho</td><td>${v.spacing.map(f1).join(' × ')} mm</td></tr>
+<tr><td>Aquisição</td><td>${refs?.pixelMm ? `píxel ${f1(refs.pixelMm)} mm` : 'píxel desconhecido'}${sliceMm ? ` · cortes a cada ${f1(sliceMm)} mm` : ''}</td></tr>
+<tr><td>Distâncias</td><td>± ${f1(acc.distanceMm)} mm (≈ 1 voxel efetivo)</td></tr>
+<tr><td>Volumes</td><td>incerteza indicada na tabela de estruturas (maior nas estruturas pequenas)</td></tr></table>
+<p class="muted">Estimativa geométrica a partir da resolução; não inclui erros de segmentação (limiares, artefactos, contraste), de registo de imagens nem de movimento do doente. Confirmar as medições críticas no PACS.</p>`;
     const sections: [string, string][] = [
+      ['Precisão das medições', precision],
       ['Tumor e oncologia', html('on-report')],
       ['Reconstrução', html('rc-report') + html('rc-reach-info')],
       ['Via aérea', html('aw-report')],
@@ -219,7 +233,7 @@ table{border-collapse:collapse;width:100%;margin:4px 0}td,th{border-bottom:1px s
 <tr><td>Exame</td><td>${esc(refs?.modality || v.modality)} ${esc(st?.studyDate || '')} ${esc(st?.studyDescription || '')}${st?.accessionNumber ? ' · acesso ' + esc(st.accessionNumber) : ''}</td></tr>
 <tr><td>Data do plano</td><td>${today}</td></tr></table>
 <h2>Modelo 3D</h2><div class="shots">${shots.map((s) => `<img src="${s}">`).join('')}</div>
-<h2>Estruturas</h2><table><tr><th>Estrutura</th><th>Volume</th><th></th></tr>${defs.map((s) => `<tr><td><span style="color:${s.color}">■</span> ${esc(s.name)}</td><td>${this.d.structVolume(s.id).toLocaleString('pt-PT', { maximumFractionDigits: 2 })} cm³</td><td>${s.critical ? 'crítica' : ''}</td></tr>`).join('')}</table>
+<h2>Estruturas</h2><table><tr><th>Estrutura</th><th>Volume</th><th>Incerteza</th><th></th></tr>${defs.map((s) => { const cm3 = this.d.structVolume(s.id); return `<tr><td><span style="color:${s.color}">■</span> ${esc(s.name)}</td><td>${cm3.toLocaleString('pt-PT', { maximumFractionDigits: 2 })} cm³</td><td>${nonDicom ? '—' : `± ${Math.round(volumeUncertainty(cm3 * 1000, acc) * 100)} %`}</td><td>${s.critical ? 'crítica' : ''}</td></tr>`; }).join('')}</table>
 ${sections.filter(([, h]) => h).map(([t, h]) => `<h2>${t}</h2>${h}`).join('')}
 <h2>Registo do plano</h2><ol>${this.d.planLog().map((l) => `<li>${l}</li>`).join('')}</ol>
 <p class="disc">Gerado pelo SurgiPlan. Ferramenta de apoio ao planeamento: as medições e segmentações automáticas devem ser verificadas pelo cirurgião e pela imagiologia; não substituem o juízo clínico.</p>

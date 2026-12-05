@@ -2,6 +2,9 @@
  * Estrutura da interface: barra superior, etapas (separadores) do painel, ecrã de boas-vindas,
  * ajuda e barra de estado. Não contém lógica clínica — apenas organiza e liga os botões existentes.
  */
+import { getLang, setLang } from '../i18n/i18n';
+import { startTour } from './tour';
+
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
 
 export type Tab = 'exame' | 'anatomia' | 'cirurgia' | 'oncologia' | 'reconstrucao' | 'bloco';
@@ -129,6 +132,32 @@ export function initShell() {
   $('tb-patient').onclick = () => click('pv-start');
   $('tb-help').onclick = () => $('help-pop').classList.toggle('hidden');
   $('help-close').onclick = () => $('help-pop').classList.add('hidden');
+  // visita guiada, privacidade, idioma
+  $('tour-start').onclick = () => void startTour();
+  $('wl-tour').onclick = () => void startTour();
+  const legal = () => {
+    $('help-pop').classList.add('hidden');
+    $('legal-pop').classList.remove('hidden');
+  };
+  $('legal-open').onclick = legal;
+  $('wl-legal').onclick = legal;
+  $('legal-close').onclick = () => $('legal-pop').classList.add('hidden');
+  $('legal-pop').onclick = (e) => {
+    if (e.target === $('legal-pop')) $('legal-pop').classList.add('hidden');
+  };
+  const langBtn = $('tb-lang');
+  const showLang = () => {
+    const en = getLang() === 'en';
+    langBtn.textContent = en ? 'PT' : 'EN';
+    langBtn.title = en ? 'Português' : 'English';
+    $('panel-title').textContent = TITLES[current][0];
+    $('panel-sub').textContent = TITLES[current][1];
+  };
+  langBtn.onclick = () => {
+    setLang(getLang() === 'en' ? 'pt' : 'en');
+    showLang();
+  };
+  showLang();
   document.querySelectorAll<HTMLButtonElement>('#welcome [data-click]').forEach((b) => (b.onclick = () => click(b.dataset.click!)));
   const pacs = document.querySelector<HTMLButtonElement>('#welcome [data-action="pacs"]');
   if (pacs)

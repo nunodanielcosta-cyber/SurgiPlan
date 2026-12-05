@@ -1,3 +1,5 @@
+import { registerServiceWorker } from './pwa/register';
+import { getLang, initI18n } from './i18n/i18n';
 import './styles.css';
 import { LABELS, LABEL_AIR, LABEL_BONE, LABEL_FAT, LABEL_RECON, LABEL_SKIN, LABEL_SOFT, type LabelDef } from './core/labels';
 import { defaultSegParams, type SegParams } from './core/segmentation';
@@ -1231,7 +1233,7 @@ async function autosaveNow() {
     const buf = await buildPlan(true);
     await writeAutosave({ saved: new Date().toISOString(), description: state.volume.description, operations: state.history.filter((h) => !h.undone).length + state.notes.length }, buf);
     autosaveSig = sig;
-    $('st-save').textContent = `Gravado automaticamente às ${new Date().toLocaleTimeString('pt-PT', { hour: '2-digit', minute: '2-digit' })}`;
+    $('st-save').textContent = `${getLang() === 'en' ? 'Autosaved at' : 'Gravado automaticamente às'} ${new Date().toLocaleTimeString('pt-PT', { hour: '2-digit', minute: '2-digit' })}`;
   } catch (e) {
     $('st-save').textContent = 'Gravação automática indisponível';
     console.warn('autosave', e);
@@ -2013,6 +2015,8 @@ vp.addEventListener('drop', async (e) => {
 
 $('orient').textContent = 'Frente: esq. do doente à dta. do ecrã · S ↑';
 initShell();
+initI18n();
+registerServiceWorker();
 
 viewer.setPalette(state.defs);
 renderLayers();

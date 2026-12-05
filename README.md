@@ -37,6 +37,13 @@ npm run build      # versão estática em dist/ (pode ser alojada em qualquer se
   corpo, pele e gordura a ±1 % do DICOM; o osso fica cerca de 28 % abaixo porque satura nessa janela (melhor
   exportar em janela de osso).
 
+### Testes
+
+`npm test` corre os testes unitários. `npm run e2e` corre os testes no navegador que só usam o fantoma
+(precisa da app em `http://localhost:4173`: `npm run build && npx vite preview --port 4173`). No GitHub, o
+workflow `pages.yml` corre ambos antes de publicar no GitHub Pages; se falharem, nada é publicado e as capturas
+ficam como artefacto do workflow.
+
 ### Publicar (alojamento estático)
 
 `npx vite build --mode artifact` gera `dist-artifact/`, uma versão com todos os ficheiros ≤ 15 MB (a IA usa o
@@ -54,6 +61,19 @@ thread. `npm run build` continua a gerar `dist/` completo (WebGPU + multi-thread
   imagens JPEG/PNG, demonstração); as outras etapas indicam que é preciso abrir um exame primeiro.
 - **Barra de estado** — orientação, ajuda da ferramenta ativa e dimensões do volume.
 - `?todas` no endereço mostra todas as secções ao mesmo tempo (ecrãs grandes e testes automáticos).
+- **Visita guiada** — na ajuda (?) ou no ecrã inicial: abre a demonstração e mostra, passo a passo, as partes
+  principais da interface.
+- **Idioma** — botão EN/PT na barra superior. A interface fixa está traduzida para inglês; mensagens, relatórios
+  e nomes de estruturas continuam em português.
+- **Gravação automática** — depois de cada operação, o plano (com a imagem) é gravado neste navegador
+  (IndexedDB). Se a página fechar, o ecrã inicial oferece "Recuperar o trabalho anterior" ou "Descartar".
+- **Tablet** — no ecrã tátil os botões são maiores; em vertical os cortes 2D passam para baixo do 3D.
+- **Aplicação instalável e sem rede** — depois da primeira visita, a app funciona sem internet e pode ser
+  instalada (ícone na barra de endereço / "Adicionar ao ecrã principal"). O mesmo service worker ativa o
+  isolamento de origem, para a IA usar vários núcleos mesmo no GitHub Pages. `?nosw` desliga-o.
+- **Privacidade e aviso legal** — na ajuda e no ecrã inicial.
+- **Precisão no relatório** — o relatório indica a grelha de trabalho, o píxel e a distância entre cortes da
+  aquisição, a incerteza das distâncias (± 1 voxel efetivo) e a de cada volume (maior nas estruturas pequenas).
 
 ## Fluxo de trabalho
 
@@ -273,6 +293,11 @@ src/core/phantom.ts       fantoma sintético de cabeça e pescoço (HU) para dem
 src/worker/               processamento pesado num Web Worker (UI sempre fluida)
 src/viewer/               cena 3D (three.js) e vistas 2D; realism.ts: materiais realistas; cinematic.ts: path tracing do volume
 src/ui/shell.ts           moldura da interface: etapas, barra superior, ecrã inicial, ajuda
+src/ui/tour.ts            visita guiada
+src/i18n/                 idioma (dicionário pt → en aplicado ao DOM)
+src/core/autosave.ts      gravação automática (IndexedDB)
+src/core/accuracy.ts      incerteza das medições
+src/pwa/                  service worker (offline + isolamento de origem)
 src/ui/                   painéis: retalhos, fíbula, mandíbula, IA, via aérea, oncologia, reconstrução, hospital, bloco/RA/doente, fusão/dose
 scripts/                  testes de fumo no browser (Playwright)
 tests/                    testes unitários (vitest) e fixtures DICOM comprimidas

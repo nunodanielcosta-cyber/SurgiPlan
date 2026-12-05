@@ -5,6 +5,7 @@ name: Publicar no GitHub Pages
 on:
   push:
     branches: [main]
+  pull_request:
   workflow_dispatch:
 
 permissions:
@@ -13,7 +14,7 @@ permissions:
   id-token: write
 
 concurrency:
-  group: pages
+  group: pages-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
@@ -28,10 +29,22 @@ jobs:
       - run: npm ci
       - run: npx vitest run
       - run: npm run build
+      # testes no navegador (fantoma de demonstração; WebGL por software)
+      - run: npm i --no-save playwright@1.63.0 && npx playwright install --with-deps chromium
+      - run: |
+          npx vite preview --port 4173 &
+          for i in $(seq 1 30); do curl -sf http://localhost:4173 >/dev/null && break; sleep 2; done
+          npm run e2e -- e2e-output
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: capturas-e2e
+          path: e2e-output
       - uses: actions/upload-pages-artifact@v3
         with:
           path: dist
   deploy:
+    if: github.event_name != 'pull_request'
     needs: build
     runs-on: ubuntu-latest
     environment:
