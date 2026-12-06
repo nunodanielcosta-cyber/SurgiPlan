@@ -46,6 +46,8 @@ export type WorkerRequest =
     }
   /** série secundária (RM/PET/TAC) e RTDOSE; ficam guardados no worker */
   | { id: number; type: 'secondary'; files: ArrayBuffer[]; maxVoxels: number; seriesUID?: string; excludeSeries?: string; slot?: 'postop' }
+  /** TAC/angio-TC da perna: lê e analisa o perónio (não fica guardada) */
+  | { id: number; type: 'leg'; files: ArrayBuffer[]; side?: import('../core/fibulaCT').LegSide; excludeSeries?: string }
   | { id: number; type: 'register'; primary: Volume; init: import('../core/fusion').RigidParams; autoInit?: boolean; slot?: 'postop' }
   | ({ id: number; type: 'resample'; params: import('../core/fusion').RigidParams; center: Volume['origin']; slot?: 'postop' } & Grid)
   | ({ id: number; type: 'doseGrid'; index: number; params?: import('../core/fusion').RigidParams; center?: Volume['origin'] } & Grid);
@@ -77,6 +79,7 @@ export type WorkerResponse =
       doses: { index: number; description: string; frameOfReferenceUID: string; maxDose: number; units: string; type: string; summation: string; dims: [number, number, number] }[];
       warnings: string[];
     }
+  | { id: number; type: 'leg'; result: import('../core/fibulaCT').LegFibulaResult; description: string }
   | { id: number; type: 'registered'; params: import('../core/fusion').RigidParams; nmi: number; nmiStart: number }
   | { id: number; type: 'resampled'; data: Float32Array; lo: number; hi: number; max: number }
   | { id: number; type: 'aiInput'; input: Float32Array; grid: import('../ai/preprocess').ModelGrid; fromOriginal: boolean };

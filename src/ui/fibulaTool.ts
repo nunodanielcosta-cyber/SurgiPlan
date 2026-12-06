@@ -1,5 +1,6 @@
 import { cuttingGuide, mergeMeshes, planFibula, planMeshes, toSTL, type FibulaPlan } from '../core/fibula';
 import type { SurfacePoint } from '../core/edits';
+import { harvestFit, type LegFibulaResult, type LegSide } from '../core/fibulaCT';
 import type { Vec3 } from '../core/volume';
 import type { Viewer3D } from '../viewer/viewer3d';
 
@@ -7,6 +8,9 @@ export interface FibulaDeps {
   viewer: Viewer3D;
   toast: (m: string, ok?: boolean) => void;
   log: (html: string) => void;
+  /** pedido ao worker principal (leitura de DICOM) */
+  worker?: (req: any, transfer: Transferable[], msg: string) => Promise<any>;
+  primarySeries?: () => string;
 }
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
@@ -25,8 +29,11 @@ function download(buf: ArrayBuffer, name: string) {
 export class FibulaTool {
   points: SurfacePoint[] = [];
   plan: FibulaPlan | null = null;
+  leg: LegFibulaResult | null = null;
 
   constructor(private d: FibulaDeps) {
+    for (const id of ['fb-leg-dir', 'fb-leg-files'])
+      ($(id) as HTMLInputElement).onchange = (e) => this.loadLeg([...((e.target as HTMLInputElement).files ?? [])]).catch((er) => this.d.toast(er.message));
     $('fb-stl-segs').addEventListener('click', () => this.exportSegments());
     $('fb-stl-guide').addEventListener('click', () => this.exportGuide());
     $('fb-clear').addEventListener('click', () => this.clear());
@@ -61,6 +68,7 @@ export class FibulaTool {
     this.d.viewer.clearCustom('fibula-');
     planMeshes(p, this.radius()).forEach((m, i) => this.d.viewer.setCustomMesh(`fibula-${i}`, m, SEG_COLORS[i % SEG_COLORS.length]));
     this.renderReport();
+    this.renderLeg();
     ($('fb-stl-segs') as HTMLButtonElement).disabled = false;
     ($('fb-stl-guide') as HTMLButtonElement).disabled = false;
     ($('fb-clear') as HTMLButtonElement).disabled = false;
@@ -86,6 +94,46 @@ export class FibulaTool {
       `Osso a colher: ≈ ${fmt(harvest / 10, 1)} cm (inclui 1 cm de margem em cada extremo)` +
       `${harvest > 220 ? ' — <b class="warnc">excede o comprimento útil habitual (~22 cm, preservando 6–7 cm proximais e distais)</b>' : ''}</p>` +
       this.svg();
+  }
+
+  async loadLeg(files: File[]) {
+    if (!files.length || !this.d.worker) return;
+    const bufs = await Promise.all(files.map((f) => f.arrayBuffer()));
+    const side = (($('fb-leg-side') as HTMLSelectElement).value || undefined) as LegSide | undefined;
+    const r = await this.d.worker({ type: 'leg', files: bufs, side, excludeSeries: this.d.primarySeries?.() || undefined }, bufs, 'A ler a TAC da perna…');
+    this.applyLeg(r.result);
+  }
+
+  /** Usa o perónio medido: diâmetro, zona utilizável e perfurantes. */
+  applyLeg(r: LegFibulaResult) {
+    this.leg = r;
+    ($('fb-diam') as HTMLInputElement).value = String(Math.round(r.diam.mean * 2) / 2);
+    this.renderLeg();
+    if (this.plan) {
+      this.compute();
+    }
+    this.d.log(`TAC da perna ${r.side}: perónio ${fmt(r.lengthMm / 10, 1)} cm, Ø ${fmt(r.diam.mean, 1)} mm, zona utilizável ${fmt(r.usable.lengthMm / 10, 1)} cm${r.contrast ? `, ${r.perforators.length} perfurante(s)` : ', sem contraste'}`);
+  }
+
+  private renderLeg() {
+    const r = this.leg;
+    if (!r) return;
+    let fit = '';
+    if (this.plan) {
+      const f = harvestFit(r, this.plan.lengths);
+      fit =
+        `<tr><td>Colheita necessária</td><td>${fmt(f.needMm / 10, 1)} cm ${f.ok ? '<span class="ok">cabe</span>' : '<b class="warnc">não cabe na zona utilizável</b>'}</td></tr>` +
+        `<tr><td>Posição</td><td>de ${fmt(f.startMm / 10, 1)} a ${fmt((f.startMm + f.needMm) / 10, 1)} cm da cabeça · pedículo ≈ ${fmt(f.pedicleMm / 10, 1)} cm</td></tr>` +
+        f.segs.map((s, i) => `<tr><td>Segmento ${i + 1}</td><td>${fmt(s.from / 10, 1)}–${fmt(s.to / 10, 1)} cm${r.contrast ? (s.perforators.length ? ` · perfurante a ${s.perforators.map((x) => fmt(x / 10, 1)).join(', ')} cm` : ' · <span class="warnc">sem perfurante</span>') : ''}</td></tr>`).join('') +
+        (r.contrast ? `<tr><td>Ilha cutânea</td><td>${f.skinPaddleAtMm !== null ? `centrar a ${fmt(f.skinPaddleAtMm / 10, 1)} cm da cabeça` : '<b class="warnc">sem perfurante na zona colhida</b>'}</td></tr>` : '');
+    }
+    $('fb-leg-report').innerHTML =
+      `<table class="tbl"><tr><td>Perónio ${r.side}</td><td>${fmt(r.lengthMm / 10, 1)} cm${r.truncated.head || r.truncated.ankle ? ' (cortado pelo exame)' : ''}</td></tr>` +
+      `<tr><td>Diâmetro</td><td>${fmt(r.diam.min, 1)} / ${fmt(r.diam.mean, 1)} / ${fmt(r.diam.max, 1)} mm (mín./médio/máx.)</td></tr>` +
+      `<tr><td>Zona utilizável</td><td>${fmt(r.usable.fromMm / 10, 1)}–${fmt(r.usable.toMm / 10, 1)} cm da cabeça (${fmt(r.usable.lengthMm / 10, 1)} cm)</td></tr>` +
+      `<tr><td>Perfurantes</td><td>${r.contrast ? (r.perforators.length ? r.perforators.map((p) => `${fmt(p.fromHeadMm / 10, 1)} cm (pele a ${p.toSkinMm} mm)`).join(' · ') : 'nenhuma visível') : 'sem contraste'}</td></tr>` +
+      fit +
+      `</table><ul>${r.notes.map((n) => `<li>${n}</li>`).join('')}</ul>`;
   }
 
   /** Esquema da fíbula reta com os cortes (vista lateral; a rotação de cada cunha vem na tabela). */

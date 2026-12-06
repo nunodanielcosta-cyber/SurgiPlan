@@ -1,4 +1,5 @@
 /// <reference lib="webworker" />
+import { analyzeLegCT } from '../core/fibulaCT';
 import { buildVolumeFromSlices, makeSeriesSampler, parseDicomSlice, seriesRefs, summarizeSeries, type DicomSlice, type SeriesSampler } from '../core/dicom';
 import { makeModelGrid, sampleToGrid, volumeSampler } from '../ai/preprocess';
 import { normalize } from '../ai/sliding';
@@ -250,6 +251,28 @@ ctx.onmessage = async (ev: MessageEvent<WorkerRequest>) => {
           id: req.id, type: 'secondary', series, selected, info, warnings: [...new Set(warnings)].slice(0, 3),
           doses: doses.map((d, index) => ({ index, description: d.description, frameOfReferenceUID: d.frameOfReferenceUID, maxDose: d.maxDose, units: d.units, type: d.type, summation: d.summation, dims: [d.cols, d.rows, d.frames] })),
         });
+        break;
+      }
+      case 'leg': {
+        const slices: DicomSlice[] = [];
+        for (let i = 0; i < req.files.length; i++) {
+          if (i % 25 === 0) progress(`A ler a TAC da perna… ${i}/${req.files.length}`);
+          try {
+            const s = await parseDicomSlice(req.files[i]);
+            if (s && s.seriesUID !== req.excludeSeries && s.modality === 'CT') slices.push(s);
+          } catch {
+            /* ficheiro não DICOM */
+          }
+        }
+        const series = summarizeSeries(slices);
+        if (!series.length) throw new Error('Não encontrei uma TAC nesta pasta.');
+        // a série com mais cortes (normalmente a axial fina)
+        const best = series.slice().sort((a, b) => b.count - a.count)[0];
+        const sel = slices.filter((s) => s.seriesUID === best.uid);
+        const vol = buildVolumeFromSlices(sel, 24e6, progress);
+        progress('A medir o perónio e a procurar perfurantes…');
+        const result = analyzeLegCT(vol, { side: req.side });
+        post({ id: req.id, type: 'leg', result, description: sel[0].seriesDescription });
         break;
       }
       case 'register': {

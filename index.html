@@ -836,6 +836,16 @@
               <label>Desvio máx. (auto, mm) <input type="number" id="fb-maxdev" value="3" step="0.5" min="0.5" /></label>
               <label>Profundidade do eixo (mm) <input type="number" id="fb-offset" value="7" step="0.5" min="0" /></label>
             </div>
+            <details class="ai" id="fb-leg-box">
+              <summary>TAC da perna: perónio real e perfurantes</summary>
+              <p class="muted small">Abra a TAC (de preferência angio-TC) dos membros inferiores: mede o perónio corte a corte, define a zona utilizável (poupa 6 cm proximais e 7 cm distais), ajusta o diâmetro e, com contraste, procura perfurantes septocutâneas para posicionar a colheita e a ilha cutânea.</p>
+              <div class="row small">
+                <label>Perna <select id="fb-leg-side"><option value="">automático</option><option value="dta.">direita</option><option value="esq.">esquerda</option></select></label>
+                <label class="btn">Pasta <input type="file" id="fb-leg-dir" webkitdirectory multiple hidden /></label>
+                <label class="btn">Ficheiros <input type="file" id="fb-leg-files" multiple hidden /></label>
+              </div>
+              <div id="fb-leg-report" class="small"></div>
+            </details>
             <p class="muted small">Clique, por ordem, ao longo do contorno a reconstruir (do coto proximal ao distal) sobre a mandíbula original, a reconstrução em espelho ou os cotos. Aplicar calcula os segmentos e as osteotomias em cunha.</p>
             <div id="fb-report"></div>
             <div class="row">

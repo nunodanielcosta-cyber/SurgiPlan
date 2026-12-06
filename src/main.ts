@@ -642,6 +642,8 @@ const imageImport = new ImageImport({
 
 const fibulaTool = new FibulaTool({
   viewer,
+  worker: (req, transfer, msg) => call(req, transfer, msg) as Promise<any>,
+  primarySeries: () => state.refs?.seriesUID ?? '',
   toast: (m, ok) => toast(m, ok),
   log: (html) => {
     state.notes.push(html);
