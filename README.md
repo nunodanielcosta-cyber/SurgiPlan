@@ -287,6 +287,17 @@ Código em `src/core/salvage.ts`, `maxillectomy.ts`, `fibulaImplants.ts`, `neckP
 - **Seguimento** (Bloco) — calendário de consultas, PET-TC, imagem, TSH e TAC de tórax (fumadores) a partir do fim do tratamento; guarda os gânglios e o volume do tumor de cada exame por código e compara com o anterior (novo, aumentou, diminuiu, desapareceu).
 - **Registo cifrado** — exporta resultados e seguimento num ficheiro `.spreg` cifrado com senha (AES-GCM 256, PBKDF2) e importa juntando sem duplicados, para reunir casos de vários computadores sem servidor.
 
+### Guias da maxila e da fíbula com implantes
+
+- **Guia de corte da maxilectomia + obturador** (cartão «Maxilectomia e órbita») — a partir da ressecção óssea simulada: casca de 3 mm sobre o osso que fica, 10 mm à volta da osteotomia, com o bordo a 1 mm do corte para a serra seguir; 3 furos de fixação de 1,5 mm afastados do corte; superfície de osteotomia em cm². Molde do obturador (bolbo do defeito abaixo da órbita, reduzido 1 mm). Ambos em 3D e STL (`src/core/maxillaGuide.ts`).
+- **Placa × implantes** (cartão dos implantes) — cada parafuso da placa de reconstrução contra os implantes na fíbula (distância entre eixos menos os raios, folga ≥ 1 mm): parafuso normal, monocortical mais curto ou furo vazio, desenhados a verde/âmbar/vermelho, e aviso se um segmento ficar com menos de 2 parafusos (`src/core/fibulaPlate.ts`).
+- **Guia único da fíbula com implantes** — o guia de corte da fíbula dadora passa a ter, além das fendas das osteotomias, mangas de perfuração (Ø 2 mm) na posição e ângulo de cada implante, calculados a partir da posição final (direção de flexão de cada cunha); implantes na face medial ficam assinalados para perfurar após a fixação.
+
+### Desempenho em tablets
+
+- As distâncias com limite (margens, anéis, CTV) calculam-se só na caixa útil (resultado idêntico): o CTV adjuvante passou de ≈ 4,3 s para ≈ 0,45 s num volume de 29 M voxels.
+- Resgate, maxilectomia, guia da maxila, níveis cervicais, CTV, esvaziamento real e implantes na fíbula correm num processo em segundo plano (`src/worker/analysis.worker.ts`), sem bloquear a interface; o volume e a TAC pós-operatória ficam em cache nesse processo. Sem workers, correm no processo principal. Os tempos aparecem no painel «Desempenho deste aparelho».
+
 ### Reconstrução
 
 - **Análise do defeito** das ressecções simuladas: volume, pele (área e dimensões), forro mucoso, osso (comprimento

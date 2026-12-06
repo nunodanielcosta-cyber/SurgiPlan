@@ -86,6 +86,18 @@ const out = process.argv[2] || '.';
   await page.click('#mx-run');
   await idle();
   if (!/Órbita\s*exenterar/.test(await text('#mx-report'))) fail('globo invadido devia levar a exenteração');
+  await page.uncheck('#mx-globe');
+  await page.click('#mx-guide');
+  await idle();
+  const mg = await text('#mx-guide-report');
+  console.log('guia da maxila:', mg.slice(0, 300));
+  if (!/Superfície de osteotomia/.test(mg) || !/Obturador/.test(mg)) fail('guia da maxila/obturador');
+  if (!(await page.evaluate(() => window.surgiplan.viewer.customs.has('mx-guide')))) fail('guia da maxila não desenhado');
+  const [dg] = await Promise.all([page.waitForEvent('download', { timeout: 60000 }), page.click('#mx-stl-guide')]);
+  const gstl = fs.readFileSync(await dg.path());
+  if (gstl.length < 84 + 50 * 50) fail('STL do guia da maxila vazio');
+  const [dob] = await Promise.all([page.waitForEvent('download', { timeout: 60000 }), page.click('#mx-stl-obt')]);
+  if (!(await dob.suggestedFilename()).includes('obturador')) fail('STL do obturador');
   await page.screenshot({ path: out + '/hn4-03-maxilectomia.png' });
 
   // ---------- esvaziamento proposto (língua) + leito + CTV
@@ -208,6 +220,8 @@ const out = process.argv[2] || '.';
   await page.click('#fb-from-mand');
   await page.evaluate(() => window.surgiplan.applyTool()); await idle();
   await page.click('#fb-apply'); await idle();
+  await page.click('button[data-mode="mandible"]');
+  await page.click('#mb-plate'); await idle(); await page.waitForTimeout(500);
   const before = await page.evaluate(() => window.surgiplan.implantTool.implants.length);
   await page.click('.rail-btn[data-tab="reconstrucao"]');
   await page.locator('#im-fibula').scrollIntoViewIfNeeded();
@@ -218,12 +232,26 @@ const out = process.argv[2] || '.';
   const after = await page.evaluate(() => window.surgiplan.implantTool.implants.length);
   if (!(after > before)) fail('implantes não colocados na fíbula');
   if (!/Desnível médio\s*\d/.test(im)) fail('desnível até à crista não calculado');
+  await page.click('#im-plate');
+  await idle();
+  const pc = await text('#im-fibula-report');
+  console.log('placa × implantes:', pc.slice(0, 400));
+  if (!/Parafusos da placa/.test(pc) || !/Segmento 1/.test(pc)) fail('verificação placa × implantes');
+  if (!(await page.evaluate(() => [...window.surgiplan.viewer.customs.keys()].some((k) => k.startsWith('im-scr-'))))) fail('parafusos não desenhados');
   await page.screenshot({ path: out + '/hn4-07-implantes-fibula.png' });
+  const [dfg] = await Promise.all([page.waitForEvent('download', { timeout: 120000 }), page.click('#im-fibula-guide')]);
+  if (!(await dfg.suggestedFilename()).includes('guia-fibula-implantes')) fail('STL do guia da fíbula com implantes');
+  const fg = await text('#im-fibula-report');
+  console.log('guia da fíbula:', fg.slice(0, 300));
+  if (!/manga/.test(fg)) fail('guia da fíbula sem mangas de implante');
 
   // ---------- resumo
   const sum = await page.evaluate(() => window.surgiplan.headNeck4Tool.summary());
   console.log('resumo:', sum);
-  if (!/Resgate/.test(sum) || !/CTV/.test(sum)) fail('resumo incompleto');
+  if (!/Resgate/.test(sum) || !/CTV/.test(sum) || !/Placa × implantes/.test(sum)) fail('resumo incompleto');
+  // análises em segundo plano: tempos no painel de desempenho
+  const perf = await page.textContent('#perf-table');
+  if (!/Resgate|CTV adjuvante/.test(perf)) fail('tempos das análises não aparecem no painel de desempenho');
 
   await browser.close();
   const real = errors.filter((e) => !/favicon|404|WebGL|GPU stall|GL_|swiftshader/i.test(e));

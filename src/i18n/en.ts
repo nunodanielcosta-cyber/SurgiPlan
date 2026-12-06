@@ -644,4 +644,8 @@ export const EN: Record<string, string> = {
   'Senha': 'Password',
   'Exportar cifrado': 'Export encrypted',
   'Importar cifrado': 'Import encrypted',
+  'Guia de corte + obturador': 'Cutting guide + obturator',
+  'STL obturador': 'Obturator STL',
+  'Placa × implantes': 'Plate × implants',
+  'STL guia da fíbula + implantes': 'Fibula guide + implants STL',
 };

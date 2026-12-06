@@ -167,7 +167,54 @@ export function floodExterior(mask: Uint8Array, dims: Dims): Uint8Array {
  * Transformada de distância por chanfro 3D (3x3x3), em mm.
  * Distância de cada voxel ao voxel "semente" (seed=1) mais próximo.
  */
+/**
+ * Distância chanfrada (mm) às sementes. Com `maxDist` finito, calcula só na caixa das sementes
+ * alargada de `maxDist` (o resultado é idêntico: fora dela a distância já é ≥ maxDist), o que torna
+ * margens e anéis pequenos muito mais rápidos em volumes grandes.
+ */
 export function chamferDistance(seed: Uint8Array, dims: Dims, spacing: Vec3, maxDist = Infinity): Float32Array {
+  if (Number.isFinite(maxDist)) {
+    const [nx, ny, nz] = dims;
+    let x0 = nx, y0 = ny, z0 = nz, x1 = -1, y1 = -1, z1 = -1;
+    let p = 0;
+    for (let k = 0; k < nz; k++)
+      for (let j = 0; j < ny; j++)
+        for (let i = 0; i < nx; i++, p++)
+          if (seed[p]) {
+            if (i < x0) x0 = i;
+            if (i > x1) x1 = i;
+            if (j < y0) y0 = j;
+            if (j > y1) y1 = j;
+            if (k < z0) z0 = k;
+            if (k > z1) z1 = k;
+          }
+    const n = nx * ny * nz;
+    if (x1 < 0) return new Float32Array(n).fill(maxDist);
+    const m = [0, 1, 2].map((a) => Math.ceil(maxDist / spacing[a]) + 1);
+    const lo = [Math.max(0, x0 - m[0]), Math.max(0, y0 - m[1]), Math.max(0, z0 - m[2])];
+    const hi = [Math.min(nx - 1, x1 + m[0]), Math.min(ny - 1, y1 + m[1]), Math.min(nz - 1, z1 + m[2])];
+    const cd: Dims = [hi[0] - lo[0] + 1, hi[1] - lo[1] + 1, hi[2] - lo[2] + 1];
+    if (cd[0] * cd[1] * cd[2] < n * 0.7) {
+      const sub = new Uint8Array(cd[0] * cd[1] * cd[2]);
+      for (let k = 0; k < cd[2]; k++)
+        for (let j = 0; j < cd[1]; j++) {
+          const src = lo[0] + nx * (lo[1] + j + ny * (lo[2] + k));
+          sub.set(seed.subarray(src, src + cd[0]), cd[0] * (j + cd[1] * k));
+        }
+      const ds = chamferFull(sub, cd, spacing, maxDist);
+      const out = new Float32Array(n).fill(maxDist);
+      for (let k = 0; k < cd[2]; k++)
+        for (let j = 0; j < cd[1]; j++) {
+          const dst = lo[0] + nx * (lo[1] + j + ny * (lo[2] + k));
+          out.set(ds.subarray(cd[0] * (j + cd[1] * k), cd[0] * (j + cd[1] * k) + cd[0]), dst);
+        }
+      return out;
+    }
+  }
+  return chamferFull(seed, dims, spacing, maxDist);
+}
+
+function chamferFull(seed: Uint8Array, dims: Dims, spacing: Vec3, maxDist: number): Float32Array {
   const [nx, ny, nz] = dims;
   const n = nx * ny * nz;
   const d = new Float32Array(n);

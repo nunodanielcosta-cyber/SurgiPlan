@@ -110,6 +110,12 @@ const NAMES: Record<string, string> = {
 const times = new Map<string, { ms: number; detail: string }>();
 let listener: (() => void) | null = null;
 
+const ANALYSIS_NAMES: Record<string, string> = {
+  salvage: 'Resgate (carótida, pré-vertebral)', maxillectomy: 'Maxilectomia (Brown)', maxillaGuide: 'Guia da maxila e obturador', neckLevels: 'Níveis cervicais',
+  ctv: 'CTV adjuvante', neckPostop: 'Esvaziamento real vs planeado', fibulaImplants: 'Implantes na fíbula', fibulaPlate: 'Placa e implantes na fíbula',
+};
+for (const [k, v] of Object.entries(ANALYSIS_NAMES)) NAMES['Análise: ' + k] = v;
+
 export function recordTime(key: string, ms: number, detail = '') {
   if (!NAMES[key]) return;
   times.set(key, { ms, detail });

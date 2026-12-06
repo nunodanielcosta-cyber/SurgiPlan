@@ -1,18 +1,26 @@
-import { salvageAnalysis, type SalvageReport } from '../core/salvage';
-import { maxillectomyFromDiffs, orbitDecision, type MaxillectomyReport } from '../core/maxillectomy';
-import { fibulaImplants, type FibulaImplantPlan } from '../core/fibulaImplants';
-import { neckPlannedVsActual } from '../core/neckPostop';
-import { adjuvantCTV, type CtvVolume } from '../core/rtAdjuvant';
+import type { SalvageReport } from '../core/salvage';
+import { orbitDecision, type MaxillectomyReport } from '../core/maxillectomy';
+import type { FibulaImplantPlan } from '../core/fibulaImplants';
+import type { neckPlannedVsActual } from '../core/neckPostop';
+import type { CtvVolume } from '../core/rtAdjuvant';
+import type { AnalysisClient } from '../worker/analysisClient';
+import { cuttingGuide, mergeMeshes, segmentMesh, toSTL, type FibulaPlan } from '../core/fibula';
+import { donorDrills, plateImplantCheck, type PlateImplantReport } from '../core/fibulaPlate';
+import type { MeshData } from '../core/surfaceNets';
+import type { Viewer3D } from '../viewer/viewer3d';
 import { compareExams, followUpSchedule, loadFollowUp, saveFollowUp, type ExamSnapshot } from '../core/followUp';
 import { decryptBundle, encryptBundle, mergeBundles, type RegistryBundle } from '../core/registryCrypto';
 import { loadOutcomes, saveOutcomes } from '../core/outcomes';
-import { levelKeys, type NeckSidePlan } from '../core/neckPlan';
-import { neckLevels } from '../core/oncology';
-import { idsMatching, tumorGroups, voxelsOf, type RegionInput } from '../core/hnCommon';
+import type { NeckSidePlan } from '../core/neckPlan';
+import { tumorGroups, type RegionInput } from '../core/hnCommon';
 import type { Diff } from '../core/edits';
 import type { Vec3, Volume } from '../core/volume';
 
 export interface HeadNeck4Deps {
+  analysis: AnalysisClient;
+  viewer: Viewer3D;
+  fibulaPlan: () => FibulaPlan | null;
+  plate: () => { holes: Vec3[]; holeDirs: Vec3[] } | null;
   volume: () => Volume | null;
   labels: () => Uint8Array | null;
   structs: () => Uint8Array | null;
@@ -47,6 +55,13 @@ const numv = (id: string) => {
   const v = ($(id) as HTMLInputElement).value;
   return v === '' ? null : Number(v);
 };
+function download(buf: ArrayBuffer, name: string) {
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(new Blob([buf], { type: 'model/stl' }));
+  a.download = name;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 2000);
+}
 const CTV_COLORS: Record<number, string> = { 66: '#dc2626', 60: '#f97316', 54: '#facc15' };
 
 /** Passos por tipo de caso: [rótulo, id do botão/campo]. */
@@ -89,6 +104,8 @@ export class HeadNeck4Tool {
   ctv: CtvVolume[] | null = null;
   ndpo: ReturnType<typeof neckPlannedVsActual> | null = null;
   caseKind = '';
+  plateCheck: PlateImplantReport | null = null;
+  private mxMeshes: { guide: MeshData | null; obturator: MeshData | null } = { guide: null, obturator: null };
 
   constructor(private d: HeadNeck4Deps) {
     $('ca-kind').innerHTML += Object.keys(CASE_STEPS).map((k) => `<option>${esc(k)}</option>`).join('');
@@ -97,6 +114,11 @@ export class HeadNeck4Tool {
     $('sv-run').onclick = () => this.run('sv', () => this.runSalvage());
     $('mx-run').onclick = () => this.run('mx', () => this.runMaxillectomy());
     $('im-fibula').onclick = () => this.run('im-fibula', () => this.runFibulaImplants());
+    $('mx-guide').onclick = () => this.run('mx-guide', () => this.runMaxillaGuide());
+    $('mx-stl-guide').onclick = () => this.mxMeshes.guide && download(toSTL(this.mxMeshes.guide, 'SurgiPlan maxillectomy guide'), 'surgiplan-guia-maxilectomia.stl');
+    $('mx-stl-obt').onclick = () => this.mxMeshes.obturator && download(toSTL(this.mxMeshes.obturator, 'SurgiPlan obturator'), 'surgiplan-obturador.stl');
+    $('im-plate').onclick = () => this.run('im-fibula', () => this.runPlateCheck());
+    $('im-fibula-guide').onclick = () => this.run('im-fibula', () => this.exportFibulaGuide());
     $('ctv-run').onclick = () => this.run('ctv', () => this.runCTV());
     $('ctv-save').onclick = () => void this.saveCTV();
     $('ndpo-run').onclick = () => this.run('ndpo', () => this.runNeckPostop());
@@ -120,18 +142,17 @@ export class HeadNeck4Tool {
     return { vol, labels, structs: this.d.structs(), names: this.d.names(), midX: this.d.midX() };
   }
 
-  private run(prefix: string, f: () => void) {
+  private async run(prefix: string, f: () => Promise<void> | void) {
     if (!this.input()) return this.d.toast('Abra um exame e segmente os tecidos primeiro.');
     this.d.busy(true, 'A analisar…');
-    setTimeout(() => {
-      try {
-        f();
-      } catch (e) {
-        $(prefix + '-report').innerHTML = `<div class="alert warn small">${esc((e as Error).message)}</div>`;
-      } finally {
-        this.d.busy(false);
-      }
-    }, 20);
+    await new Promise((r) => setTimeout(r, 20));
+    try {
+      await f();
+    } catch (e) {
+      $(prefix + '-report').innerHTML = `<div class="alert warn small">${esc((e as Error).message)}</div>`;
+    } finally {
+      this.d.busy(false);
+    }
   }
 
   // ------------------------------------------------------------------ assistente de caso
@@ -172,9 +193,8 @@ export class HeadNeck4Tool {
   }
 
   // ------------------------------------------------------------------ resgate
-  runSalvage() {
-    const inp = this.input()!;
-    const r = (this.salvage = salvageAnalysis(inp, { previousMl: numv('sv-prev'), intervalDays: numv('sv-days'), priorRT: chk('sv-rt') }));
+  async runSalvage() {
+    const r = (this.salvage = await this.d.analysis.run('salvage', { previousMl: numv('sv-prev'), intervalDays: numv('sv-days'), priorRT: chk('sv-rt') }));
     const cls = r.resectable === 'provável' ? 'ok' : 'warnc';
     $('sv-report').innerHTML =
       `<table class="tbl">${row('Tumor', `${fmt(r.tumorMl, 1)} ml · maior dimensão ${fmt(r.maxMm)} mm`)}` +
@@ -188,11 +208,10 @@ export class HeadNeck4Tool {
   }
 
   // ------------------------------------------------------------------ maxilectomia
-  runMaxillectomy() {
-    const inp = this.input()!;
+  async runMaxillectomy() {
     const diffs = this.d.activeDiffs();
     if (!diffs.length) throw new Error('Simule primeiro a maxilectomia (ressecção óssea) em Oncologia/Cirurgia.');
-    const r = (this.maxillectomy = maxillectomyFromDiffs(inp, diffs, { exenteration: chk('mx-exent') }));
+    const r = (this.maxillectomy = await this.d.analysis.run('maxillectomy', { diffs, exenteration: chk('mx-exent') }));
     const o = orbitDecision({ periorbitaInvaded: chk('mx-peri'), extraocularMuscle: chk('mx-muscle'), apex: chk('mx-apex'), globe: chk('mx-globe'), visionPreserved: !chk('mx-blind') });
     $('mx-report').innerHTML =
       `<table class="tbl">${row('Classe de Brown', `<b>${esc(r.label)}</b>`)}${row('Palato removido', `${fmt(r.palateRemovedPct)} % (dta. ${fmt(r.palateSides.dta)} % · esq. ${fmt(r.palateSides.esq)} %)${r.crossesMidline ? ' · cruza a linha média' : ''}`)}` +
@@ -205,39 +224,10 @@ export class HeadNeck4Tool {
   }
 
   // ------------------------------------------------------------------ implantes na fíbula
-  runFibulaImplants() {
+  async runFibulaImplants() {
     const fp = this.d.fibula();
     if (!fp) throw new Error('Planeie primeiro a fíbula (Reconstrução → Retalho de fíbula).');
-    const inp = this.input()!;
-    const v = inp.vol;
-    // crista alveolar original: topo da estrutura «mandíbula» (ou «maxila») por coluna (x, y)
-    const ids = inp.structs ? idsMatching(inp.names, /mand[ií]bula|maxila/i) : new Set<number>();
-    const [nx, ny, nz] = v.dims, sp = v.spacing, or = v.origin;
-    const top = new Float32Array(nx * ny).fill(NaN);
-    if (inp.structs && ids.size) {
-      const st = inp.structs;
-      for (let k = 0; k < nz; k++) for (let j = 0; j < ny; j++) for (let i = 0; i < nx; i++) {
-        const q = i + j * nx + k * nx * ny;
-        if (ids.has(st[q])) {
-          const z = or[2] + k * sp[2];
-          const c = i + j * nx;
-          if (!(top[c] >= z)) top[c] = z;
-        }
-      }
-    }
-    const crest = (x: number, y: number) => {
-      const i0 = Math.round((x - or[0]) / sp[0]), j0 = Math.round((y - or[1]) / sp[1]);
-      let best: number | null = null;
-      const r = Math.ceil(4 / sp[0]);
-      for (let dj = -r; dj <= r; dj++) for (let di = -r; di <= r; di++) {
-        const i = i0 + di, j = j0 + dj;
-        if (i < 0 || j < 0 || i >= nx || j >= ny) continue;
-        const z = top[i + j * nx];
-        if (Number.isFinite(z) && (best === null || z > best)) best = z;
-      }
-      return best;
-    };
-    const p = (this.fibulaPlan = fibulaImplants(fp.joints, fp.radiusMm, crest));
+    const p = (this.fibulaPlan = await this.d.analysis.run('fibulaImplants', { joints: fp.joints, radiusMm: fp.radiusMm }));
     if (!p.implants.length) throw new Error('Segmentos demasiado curtos para implantes (≥ 14 mm por segmento).');
     const imp = this.d.implants();
     const added = p.implants.map((im) => ({ p: im.p, base: im.axis, axis: im.axis, bl: 0, md: 0, diameter: im.diameter, length: im.length }));
@@ -247,38 +237,88 @@ export class HeadNeck4Tool {
     this.d.toast(`${added.length} implante(s) colocados na fíbula.`, true);
   }
 
-  // ------------------------------------------------------------------ CTV
-  private levelsMap(inp: RegionInput): Map<string, number[]> {
-    const depth = this.d.depth();
-    if (!depth || !inp.structs) throw new Error('Os níveis cervicais precisam das estruturas da IA (hioide, vasos, ECM).');
-    return neckLevels(inp.vol, inp.labels, inp.structs, depth, inp.names, inp.midX) as Map<string, number[]>;
+  // ------------------------------------------------------------------ guia da maxila e obturador
+  async runMaxillaGuide() {
+    const diffs = this.d.activeDiffs();
+    if (!diffs.length) throw new Error('Simule primeiro a maxilectomia (ressecção óssea) em Oncologia/Cirurgia.');
+    const r = await this.d.analysis.run('maxillaGuide', { diffs });
+    this.mxMeshes = { guide: r.guideMesh, obturator: r.obturatorMesh };
+    this.d.viewer.clearCustom('mx-');
+    this.d.viewer.setCustomMesh('mx-guide', r.guideMesh, '#38bdf8', 0.9);
+    this.d.viewer.setCustomMesh('mx-obt', r.obturatorMesh, '#f9a8d4', 0.75);
+    r.screws.forEach((p, i) => this.sphere(`mx-screw-${i}`, p, 1.2, '#facc15'));
+    ($('mx-stl-guide') as HTMLButtonElement).disabled = !r.guideMesh;
+    ($('mx-stl-obt') as HTMLButtonElement).disabled = !r.obturatorMesh;
+    $('mx-guide-report').innerHTML =
+      `<table class="tbl">${row('Superfície de osteotomia', `${fmt(r.cutCm2, 1)} cm²`)}${row('Guia (azul)', `${fmt(r.guideCm3, 1)} cm³ · ${r.screws.length} furo(s) de fixação (amarelo)`)}${row('Obturador (rosa)', `${fmt(r.obturatorMl, 1)} ml`)}</table>${ul(r.notes)}`;
+    this.d.viewer.setView('anterior');
   }
 
-  runCTV() {
-    const inp = this.input()!;
+  private sphere(name: string, c: Vec3, r: number, color: string) {
+    this.d.viewer.setCustomMesh(name, mergeMeshes([segmentMesh([c[0], c[1], c[2] - r], [c[0], c[1], c[2] + r], [0, 0, 1], [0, 0, 1], r, 14)]), color, 0.95, true);
+  }
+
+  // ------------------------------------------------------------------ placa × implantes e guia único da fíbula
+  private fibulaImplantList() {
+    const plan = this.d.fibulaPlan();
+    if (!plan) throw new Error('Planeie primeiro a fíbula (Reconstrução → Retalho de fíbula).');
+    const R = this.d.fibula()?.radiusMm ?? 7;
+    // só os implantes assentes na fíbula (a ≤ R + 3 mm de um segmento)
+    const near = (p: Vec3) => {
+      for (let s = 0; s + 1 < plan.joints.length; s++) {
+        const a = plan.joints[s], b = plan.joints[s + 1];
+        const d: Vec3 = [b[0] - a[0], b[1] - a[1], b[2] - a[2]];
+        const L2 = d[0] * d[0] + d[1] * d[1] + d[2] * d[2] || 1;
+        const t = Math.max(0, Math.min(1, ((p[0] - a[0]) * d[0] + (p[1] - a[1]) * d[1] + (p[2] - a[2]) * d[2]) / L2));
+        if (Math.hypot(p[0] - a[0] - d[0] * t, p[1] - a[1] - d[1] * t, p[2] - a[2] - d[2] * t) <= R + 3) return true;
+      }
+      return false;
+    };
+    const implants = this.d.implants().list.filter((im) => near(im.p)).map((im) => ({ p: im.p as Vec3, axis: im.axis as Vec3, diameter: im.diameter as number, length: im.length as number }));
+    return { plan, R, implants };
+  }
+
+  runPlateCheck() {
+    const { plan, R, implants } = this.fibulaImplantList();
+    const plate = this.d.plate();
+    if (!plate) throw new Error('Faça primeiro a placa de reconstrução (Cirurgia › Mandíbula › 3 · Placa).');
+    if (!implants.length) throw new Error('Coloque primeiro os implantes na fíbula («Na fíbula planeada»).');
+    const r = (this.plateCheck = plateImplantCheck(plate.holes, plate.holeDirs, implants, plan.joints, R));
+    this.d.viewer.clearCustom('im-scr-');
+    r.screws.forEach((s, i) => {
+      const L = s.status === 'ok' ? s.lengthMm : s.status === 'encurtar' ? s.lengthMm : 4;
+      const b: Vec3 = [s.p[0] + s.dir[0] * L, s.p[1] + s.dir[1] * L, s.p[2] + s.dir[2] * L];
+      this.d.viewer.setCustomMesh(`im-scr-${i}`, mergeMeshes([segmentMesh(s.p, b, s.dir, s.dir, 1, 10)]), s.status === 'ok' ? '#22c55e' : s.status === 'encurtar' ? '#f59e0b' : '#ef4444', 0.95, true);
+    });
+    $('im-fibula-report').innerHTML =
+      `<table class="tbl">${row('Parafusos da placa', `${r.screws.length} · <b class="${r.conflicts ? 'warnc' : 'ok'}">${r.conflicts} em conflito</b>`)}` +
+      r.perSegment.map((p) => row(`Segmento ${p.segment + 1}`, `${p.usable} parafuso(s) utilizável(is)`)).join('') +
+      `</table>${ul(r.advice)}`;
+  }
+
+  exportFibulaGuide() {
+    const { plan, R, implants } = this.fibulaImplantList();
+    const drills = donorDrills(plan, implants);
+    const g = cuttingGuide(plan, { radius: R, drills: drills.map((d) => ({ x: d.x, psiDeg: d.psiDeg })) });
+    download(toSTL(g.mesh, 'SurgiPlan fibula guide with implants'), 'surgiplan-guia-fibula-implantes.stl');
+    const out = g.drills.filter((d) => !d.guided).length;
+    $('im-fibula-report').innerHTML =
+      `<table class="tbl">${drills.map((d, i) => row(`Implante ${i + 1}`, `segmento ${d.segment + 1} · ${fmt(d.x, 1)} mm do início do guia · ${d.psiDeg}° ${g.drills[i].guided ? '(manga no guia)' : '<b class="warnc">(face medial — perfurar após a fixação)</b>'}`)).join('')}${row('Guia', `${fmt(g.lengthMm, 0)} mm · ${g.cuts.length} fendas · ${g.drills.length - out} manga(s)`)}</table>` +
+      ul(['Perfuração guiada na fíbula dadora com o pedículo intacto; colocar os implantes antes ou depois de transferir, conforme o protocolo.', ...(out ? [`${out} implante(s) na face medial, fora do alcance do guia.`] : [])]);
+    this.d.toast(`Guia da fíbula com ${g.drills.length - out} manga(s) de implante exportado.`, true);
+  }
+
+  // ------------------------------------------------------------------ CTV
+  async runCTV() {
     const bed = this.d.bed();
-    let lv = new Map<string, number[]>();
-    try {
-      lv = this.levelsMap(inp);
-    } catch (e) {
-      if (!bed) throw e;
-    }
-    const neck = this.d.neck() ?? [];
-    const keys = [...lv.keys()];
-    const dissected = levelKeys(neck, keys);
-    const elective: string[] = [];
-    if (chk('ctv-contra')) {
-      const sides = new Set(neck.filter((s) => s.levels.length).map((s) => s.side));
-      const other: NeckSidePlan[] = (['dta.', 'esq.'] as const).filter((s) => !sides.has(s)).map((side) => ({ side, role: 'contralateral', dissection: 'nenhum', levels: ['II', 'III', 'IV'], risk: {} }) as unknown as NeckSidePlan);
-      for (const k of levelKeys(other, keys)) if (!dissected.includes(k)) elective.push(k);
-    }
     const pn: ('dta.' | 'esq.')[] = [];
     if (chk('ctv-pn-d')) pn.push('dta.');
     if (chk('ctv-pn-e')) pn.push('esq.');
-    const r = adjuvantCTV({
-      grid: inp.vol, labels: inp.labels, bed: bed?.bedVoxels ?? [], highRisk: bed?.highRiskVoxels ?? [], levels: lv, dissected, elective,
-      pnPositive: pn, ene: chk('ctv-ene'), closeOrPositiveMargin: chk('ctv-margin'),
+    const r = await this.d.analysis.run('ctv', {
+      bed: bed?.bedVoxels ?? [], highRisk: bed?.highRiskVoxels ?? [], neck: this.d.neck() ?? [], contralateral: chk('ctv-contra'),
+      pn, ene: chk('ctv-ene'), margin: chk('ctv-margin'),
     });
+    const { dissected, elective } = r;
     this.ctv = r.volumes;
     ($('ctv-save') as HTMLButtonElement).disabled = !r.volumes.length;
     $('ctv-report').innerHTML =
@@ -294,15 +334,8 @@ export class HeadNeck4Tool {
   }
 
   // ------------------------------------------------------------------ esvaziamento real vs planeado
-  runNeckPostop() {
-    const inp = this.input()!;
-    const post = this.d.postOnGrid();
-    if (!post) throw new Error('Abra primeiro a TAC pós-operatória no cartão «Plano vs TAC pós-operatória».');
-    const lv = this.levelsMap(inp);
-    const planned = levelKeys(this.d.neck() ?? [], [...lv.keys()]);
-    const re = /jugular|ecm|esternocleido|submandibular/i;
-    const structures = [...idsMatching(inp.names, re)].map((id) => ({ name: inp.names.get(id)!, voxels: voxelsOf(inp.structs, new Set([id])) }));
-    const r = (this.ndpo = neckPlannedVsActual({ grid: inp.vol, pre: inp.vol.data, post, levels: lv, planned, structures }));
+  async runNeckPostop() {
+    const r = (this.ndpo = await this.d.analysis.run('neckPostop', { neck: this.d.neck() ?? [] }));
     ($('ndpo-reg') as HTMLButtonElement).disabled = false;
     $('ndpo-report').innerHTML =
       `<table class="tbl">${r.levels.map((l) => row(esc(l.key), `${l.planned ? 'planeado' : 'não planeado'} · gordura removida ${fmt(l.removedPct)} % → <b class="${l.agrees ? 'ok' : 'warnc'}">${esc(l.status)}</b>`)).join('')}` +
@@ -421,6 +454,7 @@ export class HeadNeck4Tool {
     const p: string[] = [];
     if (this.salvage) p.push(`Resgate: ${this.salvage.resectable}`);
     if (this.maxillectomy) p.push(`Maxilectomia Brown ${this.maxillectomy.label} → ${this.maxillectomy.reconstruction.first}`);
+    if (this.plateCheck) p.push(`Placa × implantes: ${this.plateCheck.conflicts} conflito(s)`);
     if (this.fibulaPlan) p.push(`Implantes na fíbula: ${this.fibulaPlan.implants.length}, desnível ${fmt(this.fibulaPlan.meanGapMm, 1)} mm`);
     if (this.ctv?.length) p.push('CTV: ' + this.ctv.map((v) => `${v.doseGy} Gy ${fmt(v.ml, 0)} ml`).join(', '));
     if (this.ndpo) p.push(`Esvaziamento real vs planeado: ${fmt(this.ndpo.agreementPct)} %`);
@@ -428,9 +462,13 @@ export class HeadNeck4Tool {
   }
 
   reset() {
-    this.salvage = this.maxillectomy = this.fibulaPlan = this.ndpo = null;
+    this.salvage = this.maxillectomy = this.fibulaPlan = this.ndpo = this.plateCheck = null;
+    this.mxMeshes = { guide: null, obturator: null };
+    this.d.viewer.clearCustom('mx-');
+    this.d.viewer.clearCustom('im-scr-');
     this.ctv = null;
-    for (const id of ['sv-report', 'mx-report', 'im-fibula-report', 'ctv-report', 'ndpo-report', 'fu-report']) $(id).innerHTML = '';
+    ($('mx-stl-guide') as HTMLButtonElement).disabled = ($('mx-stl-obt') as HTMLButtonElement).disabled = true;
+    for (const id of ['mx-guide-report', 'sv-report', 'mx-report', 'im-fibula-report', 'ctv-report', 'ndpo-report', 'fu-report']) $(id).innerHTML = '';
     ($('ctv-save') as HTMLButtonElement).disabled = true;
     ($('ndpo-reg') as HTMLButtonElement).disabled = true;
   }

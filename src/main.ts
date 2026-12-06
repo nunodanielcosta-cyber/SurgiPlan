@@ -26,6 +26,7 @@ import { RegionsTool } from './ui/regionsTool';
 import { QualityTool } from './ui/qualityTool';
 import { HeadNeckTool } from './ui/headNeckTool';
 import { HeadNeck4Tool } from './ui/headNeck4Tool';
+import { AnalysisClient } from './worker/analysisClient';
 import { OncologyTool } from './ui/oncologyTool';
 import { ReconTool } from './ui/reconTool';
 import { HospitalTool } from './ui/hospitalTool';
@@ -803,7 +804,21 @@ const headNeckTool = new HeadNeckTool({
   busy: (on, msg) => setBusy(on ? 1 : -1, msg),
   goTo: goToLPS,
 });
+const analysis = new AnalysisClient({
+  volume: () => state.volume,
+  labels: () => state.labels,
+  structs: () => state.structs,
+  depth: () => state.depth,
+  names: () => new Map(state.structDefs.map((d) => [d.id, d.name])),
+  midX: () => state.midX,
+  post: () => postopTool.postOnGrid(),
+  onTime: (name, ms, where) => recordTime('Análise: ' + name, ms, where),
+});
 const headNeck4Tool = new HeadNeck4Tool({
+  analysis,
+  viewer,
+  fibulaPlan: () => fibulaTool.plan,
+  plate: () => mandibleTool.plate,
   volume: () => state.volume,
   labels: () => state.labels,
   structs: () => state.structs,
@@ -2625,7 +2640,7 @@ renderLog();
 setMode('navigate');
 
 // API mínima para testes automáticos
-(window as any).surgiplan = { aiTool, state, viewer, loadPhantom, applyTool, setMode, undo, raymarch, editCtx, slicePick, flapTool, fibulaTool, oncologyTool, addStructure, reconTool, orTool, fusionTool, mirrorTool, implantTool, panoTool, postopTool, compareTool, voice, mandibleTool, buildPlan, openPlan, checklistTool, palette, larynxTool, regionsTool, qualityTool, headNeckTool, headNeck4Tool };
+(window as any).surgiplan = { aiTool, state, viewer, loadPhantom, applyTool, setMode, undo, raymarch, editCtx, slicePick, flapTool, fibulaTool, oncologyTool, addStructure, reconTool, orTool, fusionTool, mirrorTool, implantTool, panoTool, postopTool, compareTool, voice, mandibleTool, buildPlan, openPlan, checklistTool, palette, larynxTool, regionsTool, qualityTool, headNeckTool, headNeck4Tool, analysis };
 
 // arranque automático com o fantoma (?demo)
 if (new URLSearchParams(location.search).has('demo')) loadPhantom().catch((e) => toast(e.message));

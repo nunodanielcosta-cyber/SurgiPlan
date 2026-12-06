@@ -42,7 +42,7 @@ export class MandibleTool {
   planes: [OsteotomyPlane, OsteotomyPlane] | null = null;
   private resectionIdx = -1;
   private guides: MeshData[] = [];
-  private plate: PlateResult | null = null;
+  plate: PlateResult | null = null;
 
   constructor(private d: MandibleDeps) {
     $('mb-resect').addEventListener('click', () => this.resect());

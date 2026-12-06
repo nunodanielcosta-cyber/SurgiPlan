@@ -42,6 +42,18 @@ export function brownReconstruction(v: BrownVertical, h: BrownHorizontal): Maxil
 }
 
 /** Defeito de maxilectomia a partir das alterações do plano (osso removido). */
+/** Referências: frente da mandíbula, altura do palato (topo da mandíbula + 16 mm) e dos globos. */
+export function maxillaRefs(inp: Pick<RegionInput, 'vol' | 'structs' | 'names'>): { yFront: number; palateZ: number; globeZ: number } {
+  const g = inp.vol;
+  const mand = voxelsOf(inp.structs, idsMatching(inp.names, /^mandíbula|mandible/i)).filter((_, q) => q % 3 === 0).map((i) => posOf(g, i));
+  const yFront = mand.length ? Math.min(...mand.map((p) => p[1])) : -88;
+  const mandTop = mand.length ? Math.max(...mand.filter((p) => p[1] < yFront + 20).map((p) => p[2])) : -40;
+  const palateZ = mandTop + 16;
+  const globes = voxelsOf(inp.structs, idsMatching(inp.names, /globo|eye/i)).map((i) => posOf(g, i));
+  const globeZ = globes.length ? centroid(globes.filter((_, q) => q % 5 === 0))[2] : palateZ + 44;
+  return { yFront, palateZ, globeZ };
+}
+
 export function maxillectomyFromDiffs(inp: RegionInput, diffs: Diff[], o: { exenteration?: boolean } = {}): MaxillectomyReport {
   const { vol: g, labels, structs, names, midX } = inp;
   const sp = g.spacing;
@@ -52,13 +64,7 @@ export function maxillectomyFromDiffs(inp: RegionInput, diffs: Diff[], o: { exen
   }
   const boneRm = [...removed].filter(([, b]) => b === LABEL_BONE).map(([i]) => i);
   if (boneRm.length < 10) throw new Error('As ressecções do plano não removem osso da maxila.');
-  // referências: topo da mandíbula (→ palato) e globos (→ pavimento da órbita)
-  const mand = voxelsOf(structs, idsMatching(names, /^mandíbula|mandible/i)).filter((_, q) => q % 3 === 0).map((i) => posOf(g, i));
-  const yFront = mand.length ? Math.min(...mand.map((p) => p[1])) : -88;
-  const mandTop = mand.length ? Math.max(...mand.filter((p) => p[1] < yFront + 20).map((p) => p[2])) : -40;
-  const palateZ = mandTop + 16;
-  const globes = voxelsOf(structs, idsMatching(names, /globo|eye/i)).map((i) => posOf(g, i));
-  const globeZ = globes.length ? centroid(globes.filter((_, q) => q % 5 === 0))[2] : palateZ + 44;
+  const { yFront, palateZ, globeZ } = maxillaRefs(inp);
   const inPalate = (p: number[]) => p[2] >= palateZ - 6 && p[2] <= palateZ + 9 && p[1] < yFront + 50 && Math.abs(p[0] - midX) < 40;
   const inFloor = (p: number[]) => p[2] >= globeZ - 24 && p[2] <= globeZ - 6 && Math.abs(p[0] - midX) > 8 && Math.abs(p[0] - midX) < 48 && p[1] < yFront + 45;
   // palato pré-operatório: osso na banda (labels atuais + removidos)
@@ -92,10 +98,10 @@ export function maxillectomyFromDiffs(inp: RegionInput, diffs: Diff[], o: { exen
   const floorCm2 = round((floorCols.size * sp[0] * sp[1]) / 100, 1);
   // globo removido?
   let globeRemoved = !!o.exenteration;
-  if (!globeRemoved && globes.length) {
-    const gi = voxelsOf(structs, idsMatching(names, /globo|eye/i));
+  const gi = voxelsOf(structs, idsMatching(names, /globo|eye/i));
+  if (!globeRemoved && gi.length) {
     const rm = gi.filter((i) => removed.has(i)).length;
-    globeRemoved = rm > 0.3 * (gi.length / Math.max(1, globes.length > 0 ? 2 : 1));
+    globeRemoved = rm > 0.3 * (gi.length / 2);
   }
   // osso removido perto da linha média acima do palato (nasomaxilar)
   const nasal = boneRm.filter((i) => {

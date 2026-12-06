@@ -291,6 +291,8 @@ export interface PlateOptions {
 export interface PlateResult {
   mesh: MeshData;
   holes: Vec3[];
+  /** direção de cada parafuso (para dentro do osso) */
+  holeDirs: Vec3[];
   lengthMm: number;
   centerline: Vec3[];
 }
@@ -358,11 +360,13 @@ export function plateMesh(ctx: EditContext, pts: SurfacePoint[], planes: [Osteot
   const L = arc[arc.length - 1];
   // furos a cada hs mm, evitando a zona dos cortes
   const holes: Vec3[] = [];
+  const holeN: Vec3[] = [];
   for (let sh = hs / 2; sh < L; sh += hs) {
-    const i = arc.findIndex((x) => x >= sh);
-    const c = C[Math.max(0, i)];
+    const i = Math.max(0, arc.findIndex((x) => x >= sh));
+    const c = C[i];
     if (len(sub(c, a.p)) < 4 || len(sub(c, b.p)) < 4) continue;
     holes.push(add(c, scale(N[i], t / 2 + 0.2)));
+    holeN.push(N[i]);
   }
   // voxelização por carimbo da secção ao longo do contorno
   const lo: Vec3 = [Infinity, Infinity, Infinity], hi: Vec3 = [-Infinity, -Infinity, -Infinity];
@@ -391,8 +395,7 @@ export function plateMesh(ctx: EditContext, pts: SurfacePoint[], planes: [Osteot
     const c = holes[hI];
     const r = Math.ceil((hr + t) / h);
     const ci = Math.round((c[0] - lo[0]) / h), cj = Math.round((c[1] - lo[1]) / h), ck = Math.round((c[2] - lo[2]) / h);
-    const idx = arc.findIndex((x) => x >= hs / 2 + hI * hs);
-    const Nn = N[Math.max(0, idx)];
+    const Nn = holeN[hI];
     for (let dk = -r; dk <= r; dk++)
       for (let dj = -r; dj <= r; dj++)
         for (let di = -r; di <= r; di++) {
@@ -403,7 +406,7 @@ export function plateMesh(ctx: EditContext, pts: SurfacePoint[], planes: [Osteot
           if (len(sub(d, scale(Nn, along))) <= hr) g.f[gi + gx * (gj + gy * gk)] = 0;
         }
   }
-  return { mesh: gridMesh(g, 0.55, 3), holes, lengthMm: L, centerline: C.filter((_, i) => i % 8 === 0) };
+  return { mesh: gridMesh(g, 0.55, 3), holes, holeDirs: holeN.map((n) => scale(n, -1)), lengthMm: L, centerline: C.filter((_, i) => i % 8 === 0) };
 }
 
 /** Voxeliza segmentos de fíbula (cilindros com cortes oblíquos) como "reconstrução". */

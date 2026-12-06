@@ -239,10 +239,16 @@ export interface GuideOptions {
   /** margem de osso descartada antes do primeiro corte (mm) */
   lead?: number;
   voxel?: number;
+  /** perfurações dos implantes na fíbula dadora: posição ao longo do guia (mm) e ângulo à volta do eixo (0° = face do guia, +y) */
+  drills?: { x: number; psiDeg: number }[];
+  /** diâmetro da broca piloto (mm) */
+  drillDiameter?: number;
 }
 
 export interface GuidePlan {
   mesh: MeshData;
+  /** perfurações com manga no guia / fora do alcance do guia (face medial) */
+  drills: { x: number; psiDeg: number; guided: boolean }[];
   /** posição (mm ao longo da fíbula) e inclinação de cada corte */
   cuts: { x: number; tiltDeg: number; rotDeg: number }[];
   lengthMm: number;
@@ -285,8 +291,17 @@ export function cuttingGuide(plan: FibulaPlan, o: GuideOptions): GuidePlan {
   }
   const L = x + lead;
   // grelha local: x ∈ [0, L], y ∈ [−R−1, R+5] (y>0 = face onde assenta o guia), z ∈ [−R−6, R+6]
-  const x0 = -2, y0 = -1, z0 = -(R + 7);
-  const nx = Math.ceil((L + 4) / h), ny = Math.ceil((R + 7) / h), nz = Math.ceil((2 * R + 14) / h);
+  // perfurações dos implantes: manga de 6 mm (Ø ext. 6) na metade coberta pelo guia (|ψ| ≤ 98°: inclui a crista quando as cunhas são horizontais)
+  const drills = (o.drills ?? []).map((d) => ({ ...d, guided: Math.cos((d.psiDeg * Math.PI) / 180) >= -0.14 }));
+  const sleeves = drills.filter((d) => d.guided).map((d) => {
+    const ps = (d.psiDeg * Math.PI) / 180;
+    const u: Vec3 = [0, Math.cos(ps), Math.sin(ps)];
+    return { c: [d.x, u[1] * R, u[2] * R] as Vec3, u };
+  });
+  const rIn = (o.drillDiameter ?? 2) / 2 + 0.1, rOut = 3, sLen = 6;
+  const extra = sleeves.length ? sLen + 1 : 0;
+  const x0 = -2, y0 = sleeves.length ? -(rOut + 2) : -1, z0 = -(R + 7 + extra);
+  const nx = Math.ceil((L + 4) / h), ny = Math.ceil((R + 7 + extra - y0 - 1) / h), nz = Math.ceil((2 * R + 14 + 2 * extra) / h);
   const f = new Float32Array(nx * ny * nz);
   const flange = 5;
   let p = 0;
@@ -296,6 +311,22 @@ export function cuttingGuide(plan: FibulaPlan, o: GuideOptions): GuidePlan {
       const y = y0 + j * h;
       for (let i = 0; i < nx; i++, p++) {
         const xx = x0 + i * h;
+        if (sleeves.length) {
+          let sv = 0;
+          for (const sl of sleeves) {
+            const d: Vec3 = [xx - sl.c[0], y - sl.c[1], z - sl.c[2]];
+            const along = dot(d, sl.u);
+            if (along < -R - 1 || along > sLen) continue;
+            const rho = len(sub(d, scale(sl.u, along)));
+            if (rho <= rIn) { sv = -1; break; }
+            if (along >= -0.5 && rho <= rOut) sv = 1;
+          }
+          if (sv === -1) continue;
+          if (sv === 1 && Math.hypot(y, z) >= R + cl) {
+            f[p] = 1;
+            continue;
+          }
+        }
         if (xx < 0 || xx > L || y < 0 || y > R + 4 || Math.abs(z) > R + flange) continue;
         if (Math.hypot(y, z) < R + cl) continue; // canal do osso
         let inSlot = false;
@@ -315,7 +346,7 @@ export function cuttingGuide(plan: FibulaPlan, o: GuideOptions): GuidePlan {
   }
   const fb = gaussianBlur3D(f, [nx, ny, nz], 0.6);
   const mesh = taubinSmooth(surfaceNets(fb, [nx, ny, nz], 0.5, [x0, y0, z0], [h, h, h]), 3);
-  return { mesh, cuts, lengthMm: L };
+  return { mesh, cuts, lengthMm: L, drills };
 }
 
 /** Junta várias malhas numa só. */

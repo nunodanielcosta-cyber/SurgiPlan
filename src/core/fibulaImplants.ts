@@ -71,3 +71,32 @@ export function fibulaImplants(
   advice.push('Colocação imediata (na cirurgia) ou diferida (após RT: considerar oxigenoterapia hiperbárica e 12 meses).');
   return { implants: chosen, boneHeightMm: Math.round(boneH * 10) / 10, meanGapMm: meanGap, advice };
 }
+
+/**
+ * Altura da crista original: topo (z máximo) das estruturas dadas (mandíbula/maxila) por coluna
+ * (x, y), procurando o mais alto num raio de 4 mm. Devolve a função para `fibulaImplants`.
+ */
+export function crestHeight(g: { dims: [number, number, number]; spacing: Vec3; origin: Vec3 }, structs: Uint8Array | null, ids: Set<number>): (x: number, y: number) => number | null {
+  const [nx, ny, nz] = g.dims, sp = g.spacing, or = g.origin;
+  const top = new Float32Array(nx * ny).fill(NaN);
+  if (structs && ids.size) {
+    const sl = nx * ny;
+    for (let k = nz - 1; k >= 0; k--) {
+      const z = or[2] + k * sp[2];
+      const base = k * sl;
+      for (let c = 0; c < sl; c++) if (ids.has(structs[base + c]) && !(top[c] >= z)) top[c] = z;
+    }
+  }
+  const r = Math.ceil(4 / sp[0]);
+  return (x, y) => {
+    const i0 = Math.round((x - or[0]) / sp[0]), j0 = Math.round((y - or[1]) / sp[1]);
+    let best: number | null = null;
+    for (let dj = -r; dj <= r; dj++) for (let di = -r; di <= r; di++) {
+      const i = i0 + di, j = j0 + dj;
+      if (i < 0 || j < 0 || i >= nx || j >= ny) continue;
+      const z = top[i + j * nx];
+      if (Number.isFinite(z) && (best === null || z > best)) best = z;
+    }
+    return best;
+  };
+}
