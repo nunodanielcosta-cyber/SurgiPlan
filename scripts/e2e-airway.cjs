@@ -21,7 +21,7 @@ const out = process.argv[2];
   await page.evaluate(() => document.getElementById('aw-report').scrollIntoView());
   await page.screenshot({ path: out + '/aw-01.png' });
   // registo
-  await page.click('#aw-report ~ details summary');
+  await page.click('#aw-report ~ details:not(#tq-box) summary');
   await page.selectOption('#aw-cormack', '3');
   await page.selectOption('#aw-difficult', 'sim');
   await page.selectOption('#aw-technique', 'fibroscopia acordado');

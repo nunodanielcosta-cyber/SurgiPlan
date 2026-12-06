@@ -1,6 +1,6 @@
 import {
   designFlap, extractPatch, fromLocal, SheetLifter, simulateFlap2D, strainColor, tangentFrame,
-  type FlapDesign, type FlapParams, type FlapResult, type FlapType, type Frame, type P2,
+  type FlapDesign, type FlapParams, type FlapResult, type FlapType, type Frame, type P2, type SkinModel,
 } from '../core/flaps';
 import { raymarch, type EditContext, type PickOptions, type SurfacePoint } from '../core/edits';
 import { LABEL_SKIN } from '../core/labels';
@@ -21,7 +21,10 @@ const TYPE_NAMES: Record<FlapType, string> = {
   advancement: 'Retalho de avanço unipediculado',
   rotation: 'Retalho de rotação',
   rhomboid: 'Retalho romboide (Limberg)',
+  primary: 'Encerramento direto fusiforme',
 };
+/** proporção por omissão de cada desenho na comparação */
+const DEFAULT_RATIO: Record<FlapType, number> = { advancement: 1.5, rotation: 4, rhomboid: 2, primary: 3 };
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
 const fmt = (x: number, d = 1) => x.toLocaleString('pt-PT', { maximumFractionDigits: d, minimumFractionDigits: d });
@@ -41,7 +44,8 @@ export class FlapTool {
   } | null = null;
 
   constructor(private d: FlapDeps) {
-    for (const id of ['f-type', 'f-radius', 'f-angle', 'f-ratio']) $(id).addEventListener('input', () => this.onParams());
+    for (const id of ['f-type', 'f-radius', 'f-angle', 'f-ratio', 'f-rstl']) $(id).addEventListener('input', () => this.onParams());
+    $('f-compare').addEventListener('click', () => this.compare());
     $('f-progress').addEventListener('input', () => this.applyProgress());
     $('f-tension').addEventListener('change', () => this.applyProgress());
     $('f-clear').addEventListener('click', () => this.clear());
@@ -55,6 +59,19 @@ export class FlapTool {
       ratio: Number(($('f-ratio') as HTMLInputElement).value) || 2,
     };
   }
+  /** modelo de pele escolhido (null = modelo elástico linear antigo) */
+  skinModel(designAngle: number): SkinModel | undefined {
+    if (!($('f-model') as HTMLInputElement).checked) return undefined;
+    const rstlOn = ($('f-rstl-on') as HTMLInputElement).checked;
+    const und = ($('f-under') as HTMLInputElement).value;
+    return {
+      nonlinear: true,
+      rstlDeg: rstlOn ? Number(($('f-rstl') as HTMLInputElement).value) - designAngle : null,
+      anisotropy: 1.6,
+      undermineMm: und === '' ? undefined : Number(und),
+    };
+  }
+
   private angle() {
     return Number(($('f-angle') as HTMLInputElement).value) || 0;
   }
@@ -62,7 +79,8 @@ export class FlapTool {
   private onParams() {
     const p = this.params();
     $('f-angle-v').textContent = `${this.angle()}°`;
-    $('f-ratio-lbl').textContent = p.type === 'advancement' ? 'Comprimento / diâmetro' : p.type === 'rotation' ? 'Raio do arco / raio do defeito' : '—';
+    $('f-rstl-v').textContent = `${($('f-rstl') as HTMLInputElement).value}°`;
+    $('f-ratio-lbl').textContent = p.type === 'advancement' ? 'Comprimento / diâmetro' : p.type === 'rotation' ? 'Raio do arco / raio do defeito' : p.type === 'primary' ? 'Comprimento / largura' : '—';
     ($('f-ratio') as HTMLInputElement).disabled = p.type === 'rhomboid';
     if (this.center && !this.sim) this.d.viewer.requestRender();
   }
@@ -107,6 +125,43 @@ export class FlapTool {
     ];
   }
 
+  /** Simula todos os desenhos no mesmo ponto e ordena-os (tensão nas suturas, zonas de risco, encerramento). */
+  compare() {
+    const skin = this.d.viewer.getMeshData(LABEL_SKIN);
+    if (!this.center || !skin) return this.d.toast('Clique primeiro na pele, no centro do defeito.');
+    this.d.busy(true, 'A comparar desenhos…');
+    setTimeout(() => {
+      try {
+        const r = Number(($('f-radius') as HTMLInputElement).value) || 10;
+        const types: FlapType[] = ['primary', 'advancement', 'rotation', 'rhomboid'];
+        const rows: { t: FlapType; m: FlapResult['metrics']; score: number }[] = [];
+        for (const t of types) {
+          const design = designFlap({ type: t, radius: r, ratio: DEFAULT_RATIO[t] });
+          // o fusiforme e o avanço alinham-se com as RSTL se estiverem definidas
+          const rstlOn = ($('f-rstl-on') as HTMLInputElement).checked;
+          const ang = rstlOn && (t === 'primary' || t === 'advancement') ? Number(($('f-rstl') as HTMLInputElement).value) : this.angle();
+          const frame = tangentFrame(this.center!.p, this.center!.n, ang);
+          const patch = extractPatch(skin, frame, Math.max(40, 0.9 * design.size + 12));
+          const res = simulateFlap2D(patch.sheet, design, 220, this.skinModel(ang) ?? { nonlinear: true });
+          const m = res.metrics;
+          const score = m.sutureStrainPct + 0.3 * m.sutureTensionIdx + 40 * m.highStrainCm2 + 5 * m.dogEarCm2 + Math.max(0, 85 - m.closedPct);
+          rows.push({ t, m, score });
+        }
+        rows.sort((a, b) => a.score - b.score);
+        $('f-compare-report').innerHTML =
+          `<table class="tbl"><tr><th>Desenho</th><th>Suturas</th><th>Tensão</th><th>&gt; 30 %</th><th>Pregas</th><th>Fecho</th></tr>` +
+          rows.map((x, i) => `<tr${i === 0 ? ' class="ok"' : ''}><td>${i === 0 ? '<b>' : ''}${TYPE_NAMES[x.t]}${i === 0 ? '</b>' : ''}</td><td>${fmt(x.m.sutureStrainPct, 0)} %</td><td>${fmt(x.m.sutureTensionIdx, 0)}</td><td>${fmt(x.m.highStrainCm2, 2)} cm²</td><td>${fmt(x.m.dogEarCm2, 2)} cm²</td><td>${fmt(x.m.closedPct, 0)} %</td></tr>`).join('') +
+          `</table><p class="small">Melhor neste ponto: <b>${TYPE_NAMES[rows[0].t]}</b>. Escolha-o em «Tipo» e prima Aplicar para ver a simulação.</p>`;
+        this.compared = rows.map((x) => ({ type: x.t, ...x.m }));
+      } catch (e) {
+        this.d.toast(`Não foi possível comparar: ${(e as Error).message}`);
+      } finally {
+        this.d.busy(false);
+      }
+    }, 20);
+  }
+  compared: ({ type: FlapType } & FlapResult['metrics'])[] | null = null;
+
   simulate() {
     const ctx = this.d.ctx();
     if (!this.center || !ctx) return;
@@ -121,7 +176,7 @@ export class FlapTool {
       const frame = tangentFrame(this.center.p, this.center.n, this.angle());
       const design = designFlap(p);
       const patch = extractPatch(skin, frame, Math.max(40, 0.9 * design.size + 12));
-      const result = simulateFlap2D(patch.sheet, design, 220);
+      const result = simulateFlap2D(patch.sheet, design, 220, this.skinModel(this.angle()));
       const pick = this.d.pick();
       const n = patch.vertexIds.length;
       const from = new Float32Array(3 * n);
@@ -167,7 +222,8 @@ export class FlapTool {
       $('f-metrics').innerHTML =
         `Tensão nas suturas: <b>${fmt(m.sutureStrainPct, 0)} %</b> (${level})<br>` +
         `Estiramento p95 / p99: ${fmt(m.p95StrainPct, 0)} % / ${fmt(m.p99StrainPct, 0)} %<br>` +
-        `Bordos aproximados: ${fmt(m.closedPct, 0)} % · defeito ${fmt(m.defectAreaCm2, 2)} cm² · retalho ${fmt(m.flapAreaCm2, 2)} cm²`;
+        `Bordos aproximados: ${fmt(m.closedPct, 0)} % · defeito ${fmt(m.defectAreaCm2, 2)} cm² · retalho ${fmt(m.flapAreaCm2, 2)} cm²` +
+        (this.skinModel(0) ? `<br>Índice de tensão nas suturas: ${fmt(m.sutureTensionIdx, 0)} · estiramento &gt; 30 %: ${fmt(m.highStrainCm2, 2)} cm²${m.highStrainCm2 > 0.2 ? ' <b class="warnc">(risco de sofrimento)</b>' : ''} · pregas prováveis: ${fmt(m.dogEarCm2, 2)} cm²${m.dogEarCm2 > 0.5 ? ' <b class="warnc">(corrigir «dog-ear»)</b>' : ''}` : '');
     } catch (e) {
       this.d.toast(`Não foi possível simular: ${(e as Error).message}`);
     } finally {

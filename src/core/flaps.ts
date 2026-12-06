@@ -12,7 +12,7 @@
  */
 import type { Vec3 } from './volume';
 
-export type FlapType = 'advancement' | 'rotation' | 'rhomboid';
+export type FlapType = 'advancement' | 'rotation' | 'rhomboid' | 'primary';
 export type P2 = [number, number];
 
 export interface FlapParams {
@@ -33,6 +33,26 @@ export interface FlapDesign {
   blend: (p: P2) => number;
   /** dimensão característica (mm) */
   size: number;
+  /** encerramento direto: cada bordo (y > 0) é suturado ao bordo oposto (y < 0) */
+  pairing?: 'mirror';
+}
+
+/**
+ * Modelo de pele (opcional): não linear (curva J — macia a pequenas deformações, rígida acima de
+ * ~25 %; quase sem resistência à compressão, que forma pregas), anisotrópico (mais rígida ao longo
+ * das linhas de tensão RSTL, mais extensível perpendicularmente) e com descolamento: fora do raio
+ * descolado a pele está aderente aos planos profundos.
+ */
+export interface SkinModel {
+  /** ângulo das RSTL no referencial do desenho (graus; 0 = eixo x do retalho); null = isotrópica */
+  rstlDeg?: number | null;
+  /** rigidez ao longo das RSTL / perpendicular (≥ 1) */
+  anisotropy?: number;
+  nonlinear?: boolean;
+  /** raio descolado à volta do desenho (mm); fora dele a pele fica presa ao plano profundo */
+  undermineMm?: number;
+  /** força de aderência fora da zona descolada (0–1 por iteração) */
+  tether?: number;
 }
 
 const rot = (p: P2, c: P2, a: number): P2 => {
@@ -85,6 +105,21 @@ export function designFlap(p: FlapParams): FlapDesign {
         blend: () => 1,
         size: 2 * R,
       };
+    }
+    case 'primary': {
+      // encerramento direto fusiforme (elipse 3:1 por omissão) ao longo do eixo x
+      const L = Math.max(2, p.ratio) * 2 * r;
+      const pts: P2[] = [];
+      const n = 32;
+      for (let i = 0; i <= n; i++) {
+        const x = -L / 2 + (L * i) / n;
+        pts.push([x, r * (1 - (2 * x / L) ** 2)]);
+      }
+      for (let i = n - 1; i > 0; i--) {
+        const x = -L / 2 + (L * i) / n;
+        pts.push([x, -r * (1 - (2 * x / L) ** 2)]);
+      }
+      return { defect: pts, flap: [], incisions: [], transform: (q) => q, blend: () => 0, size: L, pairing: 'mirror' };
     }
     case 'rhomboid': {
       // Limberg: losango 60°/120° de lado a; retalho adjacente, rodado 60° em torno de R
@@ -162,11 +197,17 @@ export interface FlapResult {
     /** fração dos bordos da ferida que ficaram aproximados (<1 mm) */
     closedPct: number;
     sutures: number;
+    /** força relativa nas suturas (estiramento ponderado pela rigidez direcional e pela curva J) */
+    sutureTensionIdx: number;
+    /** área com estiramento > 30 % (sofrimento/necrose provável) */
+    highStrainCm2: number;
+    /** área comprimida (< −12 %): pregas / «dog-ears» prováveis */
+    dogEarCm2: number;
   };
   sutures: [number, number][];
 }
 
-export function simulateFlap2D(sheet: Sheet2D, d: FlapDesign, iterations = 250): FlapResult {
+export function simulateFlap2D(sheet: Sheet2D, d: FlapDesign, iterations = 250, model?: SkinModel): FlapResult {
   const n = sheet.pos.length / 2;
   const P0 = sheet.pos;
   const pos = new Float64Array(P0);
@@ -227,6 +268,22 @@ export function simulateFlap2D(sheet: Sheet2D, d: FlapDesign, iterations = 250):
     }
 
   // suturas: cada vértice de bordo do retalho → vértice de bordo exterior mais próximo do seu destino
+  // (encerramento direto: bordo superior → ponto espelhado do bordo inferior)
+  const mirrorSutures: [number, number][] = [];
+  if (d.pairing === 'mirror') {
+    const lower: number[] = [];
+    for (let i = 0; i < n; i++) if (boundary[i] && P0[2 * i + 1] < 0) lower.push(i);
+    for (let i = 0; i < n; i++) {
+      if (!boundary[i] || P0[2 * i + 1] < 0 || Math.abs(P0[2 * i]) > d.size / 2) continue;
+      const tx = P0[2 * i], ty = -P0[2 * i + 1];
+      let best = -1, bd = 0.15 * d.size;
+      for (const o2 of lower) {
+        const dd = Math.hypot(P0[2 * o2] - tx, P0[2 * o2 + 1] - ty);
+        if (dd < bd) { bd = dd; best = o2; }
+      }
+      if (best >= 0) mirrorSutures.push([i, best]);
+    }
+  }
   const outer: number[] = [];
   for (let i = 0; i < n; i++) if (boundary[i] && !inFlap[i]) outer.push(i);
   const tol = 0.22 * d.size;
@@ -244,9 +301,28 @@ export function simulateFlap2D(sheet: Sheet2D, d: FlapDesign, iterations = 250):
     }
     if (best >= 0) sutures.push([i, best]);
   }
+  sutures.push(...mirrorSutures);
 
   // PBD (Gauss-Seidel): molas + suturas; vértices fixos imóveis
   const inv = (i: number) => (sheet.fixed[i] || removed[i] ? 0 : 1);
+  // modelo de pele: rigidez direcional por aresta, curva J, aderência fora da zona descolada
+  const kDir = new Float64Array(m).fill(1);
+  const tethered = new Uint8Array(n);
+  const tether = model ? Math.max(0, Math.min(1, model.tether ?? 0.08)) : 0;
+  if (model) {
+    if (model.rstlDeg !== null && model.rstlDeg !== undefined) {
+      const a0 = (model.rstlDeg * Math.PI) / 180, an = Math.max(1, model.anisotropy ?? 1.6);
+      for (let e = 0; e < m; e++) {
+        const ang = Math.atan2(P0[2 * eb[e] + 1] - P0[2 * ea[e] + 1], P0[2 * eb[e]] - P0[2 * ea[e]]) - a0;
+        const c2 = Math.cos(ang) ** 2;
+        kDir[e] = c2 + (1 - c2) / an;
+      }
+    }
+    const und = model.undermineMm ?? 0.55 * d.size;
+    for (let i = 0; i < n; i++) if (!inFlap[i] && Math.hypot(P0[2 * i], P0[2 * i + 1]) > und) tethered[i] = 1;
+  }
+  const nonlinear = !!model?.nonlinear;
+  if (model) iterations = Math.max(iterations, 320);
   for (let it = 0; it < iterations; it++) {
     for (let e = 0; e < m; e++) {
       if (cut[e]) continue;
@@ -255,7 +331,12 @@ export function simulateFlap2D(sheet: Sheet2D, d: FlapDesign, iterations = 250):
       if (wa + wb === 0) continue;
       const dx = pos[2 * b] - pos[2 * a], dy = pos[2 * b + 1] - pos[2 * a + 1];
       const len = Math.hypot(dx, dy) || 1e-9;
-      const c = ((len - rest[e]) / len) * 0.9;
+      let k = 0.9 * kDir[e];
+      if (nonlinear) {
+        const st = len / rest[e] - 1;
+        k *= st < 0 ? 0.15 : Math.min(1, 0.35 + 6 * st * st);
+      }
+      const c = ((len - rest[e]) / len) * k;
       const ka = (wa / (wa + wb)) * c, kb = (wb / (wa + wb)) * c;
       pos[2 * a] += dx * ka;
       pos[2 * a + 1] += dy * ka;
@@ -271,6 +352,12 @@ export function simulateFlap2D(sheet: Sheet2D, d: FlapDesign, iterations = 250):
       pos[2 * b] -= (dx * wb) / (wa + wb);
       pos[2 * b + 1] -= (dy * wb) / (wa + wb);
     }
+    if (tether > 0)
+      for (let i = 0; i < n; i++)
+        if (tethered[i] && inv(i)) {
+          pos[2 * i] += (P0[2 * i] - pos[2 * i]) * tether;
+          pos[2 * i + 1] += (P0[2 * i + 1] - pos[2 * i + 1]) * tether;
+        }
   }
 
   // estiramento
@@ -303,6 +390,30 @@ export function simulateFlap2D(sheet: Sheet2D, d: FlapDesign, iterations = 250):
   let flapBoundary = 0;
   for (let i = 0; i < n; i++) if (boundary[i] && inFlap[i]) flapBoundary++;
 
+  // tensão (força relativa) junto às suturas: rigidez direcional × curva J × estiramento
+  const sutV = new Uint8Array(n);
+  for (const [a, b] of sutures) { sutV[a] = 1; sutV[b] = 1; }
+  let tsum = 0, tcnt = 0;
+  for (let e = 0; e < m; e++) {
+    if (cut[e] || !(sutV[ea[e]] || sutV[eb[e]])) continue;
+    const a = ea[e], b = eb[e];
+    const st = Math.hypot(pos[2 * b] - pos[2 * a], pos[2 * b + 1] - pos[2 * a + 1]) / (rest[e] || 1) - 1;
+    if (st <= 0) { tcnt++; continue; }
+    tsum += kDir[e] * (nonlinear ? st * (0.35 + 2 * st * st) / 0.35 : st);
+    tcnt++;
+  }
+
+  // áreas de estiramento alto (> 30 %) e de compressão (pregas, < −12 %) na zona operatória
+  let highA = 0, dogA = 0;
+  for (let t = 0; t < sheet.tris.length; t += 3) {
+    const a = sheet.tris[t], b = sheet.tris[t + 1], c = sheet.tris[t + 2];
+    if (removed[a] || removed[b] || removed[c]) continue;
+    const area = Math.abs((P0[2 * b] - P0[2 * a]) * (P0[2 * c + 1] - P0[2 * a + 1]) - (P0[2 * c] - P0[2 * a]) * (P0[2 * b + 1] - P0[2 * a + 1])) / 2;
+    const sm = (strain[a] + strain[b] + strain[c]) / 3;
+    if (sm > 0.3) highA += area;
+    else if (sm < -0.12 && Math.hypot(P0[2 * a], P0[2 * a + 1]) <= zone) dogA += area;
+  }
+
   // triângulos visíveis: sem vértices excisados e sem arestas cortadas
   const keep: number[] = [];
   const isCut = (a: number, b: number) => {
@@ -329,8 +440,11 @@ export function simulateFlap2D(sheet: Sheet2D, d: FlapDesign, iterations = 250):
       p95StrainPct: p95 * 100,
       p99StrainPct: (sorted.length ? sorted[Math.floor(sorted.length * 0.99)] : 0) * 100,
       sutureStrainPct: sc ? (ss / sc) * 100 : 0,
-      closedPct: flapBoundary ? (100 * closed) / flapBoundary : 0,
+      closedPct: d.pairing === 'mirror' ? (mirrorSutures.length ? (100 * closed) / mirrorSutures.length : 0) : flapBoundary ? (100 * closed) / flapBoundary : 0,
       sutures: sutures.length,
+      highStrainCm2: highA / 100,
+      sutureTensionIdx: tcnt ? (100 * tsum) / tcnt : 0,
+      dogEarCm2: dogA / 100,
     },
   };
 }

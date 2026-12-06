@@ -112,7 +112,7 @@ let listener: (() => void) | null = null;
 
 const ANALYSIS_NAMES: Record<string, string> = {
   salvage: 'Resgate (carótida, pré-vertebral)', maxillectomy: 'Maxilectomia (Brown)', maxillaGuide: 'Guia da maxila e obturador', neckLevels: 'Níveis cervicais',
-  ctv: 'CTV adjuvante', neckPostop: 'Esvaziamento real vs planeado', fibulaImplants: 'Implantes na fíbula', fibulaPlate: 'Placa e implantes na fíbula',
+  ctv: 'CTV adjuvante', neckPostop: 'Esvaziamento real vs planeado', fibulaImplants: 'Implantes na fíbula', fibulaPlate: 'Placa e implantes na fíbula', thyroidectomy: 'Tiroidectomia simulada', tracheostomy: 'Traqueotomia simulada',
 };
 for (const [k, v] of Object.entries(ANALYSIS_NAMES)) NAMES['Análise: ' + k] = v;
 

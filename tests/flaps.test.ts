@@ -84,3 +84,34 @@ describe('retalhos na pele do fantoma', () => {
     expect(Number.isFinite(r.metrics.p95StrainPct)).toBe(true);
   });
 });
+
+describe('modelo de pele (não linear, RSTL, descolamento)', () => {
+  const sheet = () => flatSheet(70, 1.5);
+  const prim = (ratio: number) => designFlap({ type: 'primary', radius: 8, ratio });
+  it('encerramento direto fusiforme 3:1 fecha a ferida', () => {
+    const r = simulateFlap2D(sheet(), prim(3), 250, { nonlinear: true });
+    expect(r.metrics.sutures).toBeGreaterThan(10);
+    expect(r.metrics.closedPct).toBeGreaterThan(80);
+    expect(r.metrics.defectAreaCm2).toBeGreaterThan(1);
+  });
+  it('elipse curta (2:1) faz mais pregas nas extremidades do que 4:1', () => {
+    const a = simulateFlap2D(sheet(), designFlap({ type: 'primary', radius: 8, ratio: 2 }), 250, { nonlinear: true });
+    const b = simulateFlap2D(sheet(), designFlap({ type: 'primary', radius: 6, ratio: 4 }), 250, { nonlinear: true });
+    expect(a.metrics.dogEarCm2).toBeGreaterThan(b.metrics.dogEarCm2);
+  });
+  it('cicatriz ao longo das RSTL → menos tensão do que perpendicular', () => {
+    const along = simulateFlap2D(sheet(), prim(3), 250, { nonlinear: true, rstlDeg: 0, anisotropy: 1.6 });
+    const across = simulateFlap2D(sheet(), prim(3), 250, { nonlinear: true, rstlDeg: 90, anisotropy: 1.6 });
+    expect(along.metrics.sutureTensionIdx).toBeLessThan(across.metrics.sutureTensionIdx);
+  });
+  it('mais descolamento → menos estiramento junto às suturas', () => {
+    const tight = simulateFlap2D(sheet(), prim(3), 250, { nonlinear: true, undermineMm: 6, tether: 0.15 });
+    const wide = simulateFlap2D(sheet(), prim(3), 250, { nonlinear: true, undermineMm: 45, tether: 0.15 });
+    expect(wide.metrics.sutureStrainPct).toBeLessThan(tight.metrics.sutureStrainPct);
+  });
+  it('sem modelo o comportamento antigo mantém-se', () => {
+    const a = simulateFlap2D(sheet(), designFlap({ type: 'rhomboid', radius: 8, ratio: 2 }), 200);
+    expect(a.metrics.sutureTensionIdx).toBeGreaterThanOrEqual(0);
+    expect(a.metrics.closedPct).toBeGreaterThan(60);
+  });
+});

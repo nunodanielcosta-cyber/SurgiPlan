@@ -133,7 +133,12 @@ thread. `npm run build` continua a gerar `dist/` completo (WebGPU + multi-thread
    - **Retalho local**: avanço unipediculado, rotação e romboide de Limberg desenhados sobre a pele (tamanho,
      proporção, orientação). A pele à volta é simulada como uma rede elástica com as incisões abertas e os bordos
      suturados → pele deformada, animação do movimento e **mapa de tensão** (estiramento %), com métricas
-     (tensão nas suturas, p95/p99, encerramento, áreas).
+     (tensão nas suturas, p95/p99, encerramento, áreas). Inclui o **encerramento direto fusiforme** (elipse
+     comprimento/largura ajustável). **Modelo da pele** (por omissão): curva J não linear (macia até ~15 %,
+     endurece acima de 25 %, quase sem resistência à compressão), anisotropia segundo as **RSTL** (direção
+     ajustável; perpendicular estica ~1,6 ×), **descolamento** com raio ajustável (fora dele a pele fica presa ao
+     plano profundo), áreas com estiramento > 30 %, **pregas («dog-ears»)** e índice de tensão nas suturas.
+     «Comparar desenhos neste ponto» simula os quatro desenhos e ordena-os.
    - **Fíbula**: clique ao longo do contorno mandibular a reconstruir → cadeia ótima de segmentos de fíbula
      (comprimento mínimo, desvio máximo), **ângulos das cunhas de osteotomia** e respetiva rotação à volta do eixo,
      esquema de corte, comprimento a colher; **STL dos segmentos** (posição final, para modelo/pré-moldagem da placa)
@@ -292,6 +297,11 @@ Código em `src/core/salvage.ts`, `maxillectomy.ts`, `fibulaImplants.ts`, `neckP
 - **Guia de corte da maxilectomia + obturador** (cartão «Maxilectomia e órbita») — a partir da ressecção óssea simulada: casca de 3 mm sobre o osso que fica, 10 mm à volta da osteotomia, com o bordo a 1 mm do corte para a serra seguir; 3 furos de fixação de 1,5 mm afastados do corte; superfície de osteotomia em cm². Molde do obturador (bolbo do defeito abaixo da órbita, reduzido 1 mm). Ambos em 3D e STL (`src/core/maxillaGuide.ts`).
 - **Placa × implantes** (cartão dos implantes) — cada parafuso da placa de reconstrução contra os implantes na fíbula (distância entre eixos menos os raios, folga ≥ 1 mm): parafuso normal, monocortical mais curto ou furo vazio, desenhados a verde/âmbar/vermelho, e aviso se um segmento ficar com menos de 2 parafusos (`src/core/fibulaPlate.ts`).
 - **Guia único da fíbula com implantes** — o guia de corte da fíbula dadora passa a ter, além das fendas das osteotomias, mangas de perfuração (Ø 2 mm) na posição e ângulo de cada implante, calculados a partir da posição final (direção de flexão de cada cunha); implantes na face medial ficam assinalados para perfurar após a fixação.
+
+### Tiroidectomia e traqueotomia no modelo
+
+- **Tiroidectomia simulada** (cartão «Tiroide») — lobo-istmectomia direita/esquerda ou total, com ou sem esvaziamento do nível VI (ipsilateral/bilateral); a peça sai do modelo e entra no histórico (Ctrl+Z repõe). Preserva esófago, traqueia, vasos e nervos. Desenha os recorrentes (vermelho a < 10 mm da peça) e as zonas das paratiroides (vermelho se ≥ 50 % na peça) e estima o risco de hipocalcemia.
+- **Traqueotomia simulada** (cartão «Via aérea») — anéis 1–2, 2–3 ou 3–4, cirúrgica ou percutânea; abre o trajeto da pele ao lúmen no modelo e indica profundidade pele–traqueia, istmo no trajeto, tronco braquiocefálico abaixo do estoma, largura do lúmen, cânula sugerida (incl. comprimento extra se a pele estiver a > 30 mm) e se a percutânea é razoável (`src/core/neckProcedures.ts`).
 
 ### Desempenho em tablets
 
@@ -472,9 +482,9 @@ que um corte expõe sempre os planos reais da imagem do doente.
   da literatura — confirmar sempre clinicamente (Doppler/angio-TC).
 - RA/navegação: a RA por câmara é uma sobreposição visual (sem seguimento contínuo da cabeça) e o registo por pontos
   serve sistemas externos; **não é um dispositivo de navegação certificado**.
-- Retalhos locais: modelo elástico 2D no plano tangente (válido para retalhos pequenos em zonas pouco curvas);
-  não considera linhas de tensão da pele (RSTL), espessura, descolamento nem perfusão — serve para **comparar
-  desenhos**, não para prever necrose. Falta o bilobado, V-Y e retalhos regionais (ex.: cervicofacial).
+- Retalhos locais: modelo 2D no plano tangente (válido para retalhos pequenos em zonas pouco curvas); a curva J,
+  as RSTL e o descolamento usam parâmetros médios (não medidos no doente) e não considera espessura nem perfusão —
+  serve para **comparar desenhos**, não para prever necrose. Falta o bilobado, V-Y e retalhos regionais (ex.: cervicofacial).
 - Fíbula: secção circular de diâmetro fixo (não usa a TAC da perna); guia sem gravação/numeração; não gera ainda
   guias de corte mandibulares nem placa de reconstrução pré-moldada.
 - Planos de corte sem "tampa".

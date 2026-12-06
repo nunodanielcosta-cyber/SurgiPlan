@@ -219,6 +219,15 @@
           <p class="muted small">Medidas da TAC para a anestesia e o planeamento de traqueotomia/cricotirotomia: área mínima e estreitamento, subglote, membrana cricotiroideia, profundidade pele–traqueia, istmo da tiroide, tronco braquiocefálico alto, distância tumor–via aérea. Use a IA antes (ossos e vasos, craniofacial, grandes vasos, clavículas) para obter os marcos.</p>
           <button class="btn primary wide" id="aw-run">Analisar via aérea</button>
           <div id="aw-report"></div>
+          <details class="ai" id="tq-box">
+            <summary>Simular traqueotomia no modelo</summary>
+            <div class="row small">
+              <label>Anéis <select id="tq-level"><option value="2-3">2.º–3.º</option><option value="3-4">3.º–4.º</option><option value="1-2">1.º–2.º</option></select></label>
+              <label>Técnica <select id="tq-tech"><option value="cirúrgica">cirúrgica</option><option value="percutânea">percutânea</option></select></label>
+              <button class="btn primary" id="tq-run">Simular traqueotomia</button>
+            </div>
+            <div id="tq-report" class="small"></div>
+          </details>
           <details class="ai">
             <summary>Registo de desfecho (para um futuro modelo preditivo)</summary>
             <p class="muted small">Guardado só neste navegador, sem identificadores do doente (id aleatório e mês). Exporte o CSV para análise; com casos suficientes do serviço é possível treinar e validar um preditor local.</p>
@@ -389,6 +398,15 @@
             <button class="btn" id="ty-save" disabled title="Nervos, paratiroides e nível VI como estruturas">Gravar como estruturas</button>
           </div>
           <div id="ty-report" class="small"></div>
+          <details class="ai" id="tx-box">
+            <summary>Simular tiroidectomia no modelo</summary>
+            <div class="row small">
+              <label>Extensão <select id="tx-extent"><option value="total">Total</option><option value="lobectomia dta.">Lobo-istmectomia direita</option><option value="lobectomia esq.">Lobo-istmectomia esquerda</option></select></label>
+              <label>Nível VI <select id="tx-central"><option value="nenhum">sem esvaziamento</option><option value="ipsilateral">ipsilateral</option><option value="bilateral">bilateral</option></select></label>
+              <button class="btn primary" id="tx-run">Simular tiroidectomia</button>
+            </div>
+            <div id="tx-report" class="small"></div>
+          </details>
         </section>
 
         <section class="card" data-tab="oncologia" id="pa-card">
@@ -750,12 +768,25 @@
                   <option value="rhomboid">Romboide (Limberg)</option>
                   <option value="advancement">Avanço unipediculado</option>
                   <option value="rotation">Rotação</option>
+                  <option value="primary">Encerramento direto (fusiforme)</option>
                 </select>
               </label>
               <label>Raio do defeito (mm) <input type="number" id="f-radius" value="10" step="1" min="3" max="40" /></label>
               <label><span id="f-ratio-lbl">Proporção</span> <input type="number" id="f-ratio" value="2" step="0.25" min="0.5" max="6" /></label>
               <label>Orientação <span id="f-angle-v" class="muted">0°</span><input type="range" id="f-angle" min="-180" max="180" step="5" value="0" /></label>
             </div>
+            <details class="ai" id="f-model-box" open>
+              <summary>Modelo da pele</summary>
+              <div class="grid2 small">
+                <label class="chk"><input type="checkbox" id="f-model" checked /> Pele real (não linear, descolamento)</label>
+                <label class="chk"><input type="checkbox" id="f-rstl-on" /> Linhas de tensão (RSTL)</label>
+                <label>Direção das RSTL <span id="f-rstl-v" class="muted">0°</span><input type="range" id="f-rstl" min="-90" max="90" step="5" value="0" /></label>
+                <label>Descolamento (mm) <input type="number" id="f-under" min="0" step="5" placeholder="auto" /></label>
+              </div>
+              <p class="muted small">A pele é macia até ~15 % de estiramento e endurece acima de 25 % (curva J); quase não resiste à compressão (pregas). Fora do raio descolado fica presa ao plano profundo. Perpendicular às RSTL estica ~1,6 × mais.</p>
+              <button class="btn" id="f-compare">Comparar desenhos neste ponto</button>
+              <div id="f-compare-report" class="small"></div>
+            </details>
             <p class="muted small">Clique na pele no centro do defeito. Ajuste o desenho (vermelho = defeito, rosa = incisões, azul = retalho) e prima Aplicar para simular.</p>
             <div class="row">
               <span class="lbl">Movimento</span><input type="range" id="f-progress" min="0" max="1" step="0.02" value="1" style="flex:1" />

@@ -12,6 +12,7 @@ import { adjuvantCTV } from '../core/rtAdjuvant';
 import { levelKeys, type NeckSidePlan } from '../core/neckPlan';
 import { neckLevels } from '../core/oncology';
 import { meshLabel } from '../core/meshing';
+import { simulateThyroidectomy, simulateTracheostomy, type CentralNeck, type ThyroidExtent, type TracheostomyLevel } from '../core/neckProcedures';
 import { idsMatching, voxelsOf, type RegionInput } from '../core/hnCommon';
 import type { Diff } from '../core/edits';
 import type { Vec3, Volume } from '../core/volume';
@@ -58,6 +59,10 @@ export const ANALYSIS_TASKS = {
   },
 
   neckLevels: (c: AnalysisContext) => levels(c),
+
+  thyroidectomy: (c: AnalysisContext, a: { extent: ThyroidExtent; central: CentralNeck }) => simulateThyroidectomy(region(c), a),
+
+  tracheostomy: (c: AnalysisContext, a: { level: TracheostomyLevel; technique: 'cirúrgica' | 'percutânea' }) => simulateTracheostomy(region(c), a),
 
   ctv: (c: AnalysisContext, a: { bed: number[]; highRisk: number[]; neck: NeckSidePlan[]; contralateral: boolean; pn: ('dta.' | 'esq.')[]; ene: boolean; margin: boolean }) => {
     let lv = new Map<string, number[]>();
