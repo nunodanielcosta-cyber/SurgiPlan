@@ -7,11 +7,12 @@ import { startTour } from './tour';
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
 
-export type Tab = 'exame' | 'anatomia' | 'cirurgia' | 'oncologia' | 'reconstrucao' | 'bloco';
-const TABS: Tab[] = ['exame', 'anatomia', 'cirurgia', 'oncologia', 'reconstrucao', 'bloco'];
+export type Tab = 'exame' | 'anatomia' | 'modelo' | 'cirurgia' | 'oncologia' | 'reconstrucao' | 'bloco';
+const TABS: Tab[] = ['exame', 'anatomia', 'modelo', 'cirurgia', 'oncologia', 'reconstrucao', 'bloco'];
 const TITLES: Record<Tab, [string, string]> = {
   exame: ['Exame', 'Abra o exame, ajuste a separação dos tecidos, junte RM/PET/dose e ligue ao PACS.'],
   anatomia: ['Anatomia', 'Camadas de tecido, estruturas (IA ou manuais) e planos de corte do modelo.'],
+  modelo: ['Modelo', 'Atlas anatómico do pescoço ajustado à TAC: nervos, vasos, músculos e paratiroides, com a incerteza de cada um.'],
   cirurgia: ['Cirurgia', 'Escolha uma ferramenta e clique no modelo. Enter aplica, Esc cancela.'],
   oncologia: ['Oncologia', 'Tumor, margens, ressecção em bloco, esvaziamento cervical e via aérea.'],
   reconstrucao: ['Reconstrução', 'Análise do defeito, escolha do retalho, arco de rotação e vasos recetores.'],

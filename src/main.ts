@@ -29,6 +29,7 @@ import { HeadNeckTool } from './ui/headNeckTool';
 import { HeadNeck4Tool } from './ui/headNeck4Tool';
 import { AnalysisClient } from './worker/analysisClient';
 import { ProceduresTool } from './ui/proceduresTool';
+import { ModelTool } from './ui/modelTool';
 import { OncologyTool } from './ui/oncologyTool';
 import { ReconTool } from './ui/reconTool';
 import { HospitalTool } from './ui/hospitalTool';
@@ -567,7 +568,7 @@ const hospitalTool = new HospitalTool({
   },
   planLog: () => [
     ...state.notes,
-    ...[checklistTool.summary(), larynxTool.summary(), regionsTool.summary(), headNeckTool.summary(), headNeck4Tool.summary(), proceduresTool.summary(), qualityTool.summary(), fusionTool.summary(), implantTool.summary(), postopTool.summary(), compareTool.summary()].filter(Boolean),
+    ...[checklistTool.summary(), larynxTool.summary(), regionsTool.summary(), headNeckTool.summary(), headNeck4Tool.summary(), proceduresTool.summary(), modelTool.summary(), qualityTool.summary(), fusionTool.summary(), implantTool.summary(), postopTool.summary(), compareTool.summary()].filter(Boolean),
     ...state.history.filter((h) => !h.undone).map((h) => h.text),
   ],
   structVolume: (id) => structVolumeCm3(id),
@@ -832,6 +833,23 @@ const analysis = new AnalysisClient({
   midX: () => state.midX,
   post: () => postopTool.postOnGrid(),
   onTime: (name, ms, where) => recordTime('Análise: ' + name, ms, where),
+});
+const modelTool = new ModelTool({
+  viewer,
+  volume: () => state.volume,
+  labels: () => state.labels,
+  structs: () => state.structs,
+  names: () => new Map(state.structDefs.map((d) => [d.id, d.name])),
+  midX: () => state.midX,
+  cursor: () => cursorWorld(),
+  goTo: (p) => goToWorld(p),
+  addStructure: (n, v, o) => addStructure(n, v, o),
+  toast: (m, ok) => toast(m, ok),
+  busy: (on, msg) => setBusy(on ? 1 : -1, msg),
+  log: (html) => {
+    state.notes.push(html);
+    renderLog();
+  },
 });
 const proceduresTool = new ProceduresTool({
   analysis,
@@ -2671,7 +2689,7 @@ renderLog();
 setMode('navigate');
 
 // API mínima para testes automáticos
-(window as any).surgiplan = { aiTool, state, viewer, loadPhantom, applyTool, setMode, undo, raymarch, editCtx, slicePick, flapTool, fibulaTool, oncologyTool, addStructure, reconTool, orTool, fusionTool, mirrorTool, implantTool, panoTool, postopTool, compareTool, voice, mandibleTool, buildPlan, openPlan, checklistTool, palette, larynxTool, regionsTool, qualityTool, headNeckTool, headNeck4Tool, analysis, proceduresTool };
+(window as any).surgiplan = { aiTool, state, viewer, loadPhantom, applyTool, setMode, undo, raymarch, editCtx, slicePick, flapTool, fibulaTool, oncologyTool, addStructure, reconTool, orTool, fusionTool, mirrorTool, implantTool, panoTool, postopTool, compareTool, voice, mandibleTool, buildPlan, openPlan, checklistTool, palette, larynxTool, regionsTool, qualityTool, headNeckTool, headNeck4Tool, analysis, proceduresTool, modelTool };
 
 // arranque automático com o fantoma (?demo)
 if (new URLSearchParams(location.search).has('demo')) loadPhantom().catch((e) => toast(e.message));

@@ -629,3 +629,5 @@ td.warnc { color: var(--warn); }
 .case-hidden{display:none !important}
 .ca-step{cursor:pointer;text-decoration:underline dotted}
 .ca-flash{outline:2px solid var(--accent,#3b82f6);outline-offset:2px;transition:outline-color 1s}
+i.sw { display: inline-block; width: 10px; height: 10px; border-radius: 2px; vertical-align: middle; }
+#md-groups { display: flex; flex-wrap: wrap; gap: 2px 12px; }

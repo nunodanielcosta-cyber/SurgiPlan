@@ -35,6 +35,7 @@
       <nav id="rail" aria-label="Etapas do planeamento">
         <button class="rail-btn" data-tab="exame" title="Abrir o exame, segmentar os tecidos, juntar outras imagens e ligar ao PACS."><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="3"/><circle cx="12" cy="12" r="5"/><path d="M12 7v10M7 12h10" opacity=".55"/></svg><span>Exame</span></button>
         <button class="rail-btn" data-tab="anatomia" title="Camadas de tecido, estruturas segmentadas (IA) e planos de corte do modelo."><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3c-3.9 0-6.6 2.9-6.6 6.7 0 2.3 1 3.9 2.3 5V18a1 1 0 0 0 1 1h6.8a1 1 0 0 0 1-1v-1.9c1-.3 1.8-1.1 1.8-2.3v-1.4l1.1-.5c.4-.2.5-.6.3-.9l-1.4-2.4C18.3 5.5 15.4 3 12 3Z"/><path d="M9 21h6"/></svg><span>Anatomia</span></button>
+        <button class="rail-btn" data-tab="modelo" title="Atlas anatómico do pescoço ajustado à TAC: nervos, vasos, músculos e paratiroides, com a incerteza de cada um."><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 3c0 4 6 4 6 8s-6 4-6 8"/><path d="M15 3c0 4-6 4-6 8s6 4 6 8"/><circle cx="12" cy="7" r="1"/><circle cx="12" cy="15" r="1"/></svg><span>Modelo</span></button>
         <button class="rail-btn" data-tab="cirurgia" title="Incisões, dissecção, ressecção, retalhos locais, mandíbula, fíbula e medições."><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 21 14.5 9.5"/><path d="M14.5 9.5 19 5c1.1-1.1 2.6-.1 2 1.3L18 13l-3.5-3.5Z"/><path d="M6 18l2 2"/></svg><span>Cirurgia</span></button>
         <button class="rail-btn" data-tab="oncologia" title="Tumor, margens, ressecção em bloco, esvaziamento cervical e via aérea."><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="5"/><circle cx="12" cy="12" r="1.5"/></svg><span>Oncologia</span></button>
         <button class="rail-btn" data-tab="reconstrucao" title="Análise do defeito, escolha do retalho, arco de rotação e vasos recetores."><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 3h6v4a2 2 0 1 0 0 4v4h-4a2 2 0 1 0-4 0H3V9h4a2 2 0 1 0 0-4H3"/><path d="M15 15h6V9"/></svg><span>Reconstrução</span></button>
@@ -724,6 +725,23 @@
           <h2>Planos de corte</h2>
           <div id="clips"></div>
           <label class="chk" title="Preenche a superfície de corte de cada estrutura opaca com a sua cor"><input type="checkbox" id="clip-caps" checked /> Tampa na superfície de corte</label>
+        </section>
+
+        <section class="card" data-tab="modelo">
+          <h2>Modelo anatómico do pescoço</h2>
+          <p class="info small">Um atlas anatómico de referência é ajustado ao doente pelos marcos da TAC (mandíbula, hioide, cartilagens, coluna, pele, traqueia). <b>A imagem manda</b>: o que está segmentado (carótidas, jugulares, ECM, tiroide, glândulas) substitui o atlas e ancora o resto; nervos e paratiroides, invisíveis na TAC, são colocados pelas suas relações com essas estruturas. Corra antes a IA de segmentação para um modelo mais fiável.</p>
+          <div class="row">
+            <button class="btn primary" id="md-run">Gerar modelo</button>
+            <button class="btn" id="md-clear">Limpar</button>
+          </div>
+          <div id="md-groups" class="small"></div>
+          <label class="chk"><input type="checkbox" id="md-halo" checked /> mostrar a incerteza (auréola)</label>
+          <label class="chk" title="Esconde o exame e mostra só o modelo (incluindo as estruturas da imagem)"><input type="checkbox" id="md-only" /> só o modelo</label>
+          <label>Tumor <select id="md-tumor"><option value="desloca">desloca as estruturas para a sua superfície</option><option value="assinala">só assinala (pode estar invadida)</option></select></label>
+          <div id="md-summary"></div>
+          <details class="ai" id="md-lm-box"><summary>Marcos anatómicos</summary><div id="md-lm"></div></details>
+          <div id="md-table"></div>
+          <div class="row"><button class="btn" id="md-to-struct" title="Cria estruturas do plano com os nervos/vasos/paratiroides críticos inferidos visíveis: entram nos alertas e na exportação DICOM">Converter as críticas em estruturas do plano</button></div>
         </section>
 
         <section class="card" data-tab="cirurgia">
