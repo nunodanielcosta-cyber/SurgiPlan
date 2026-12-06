@@ -24,6 +24,8 @@ export interface FlapPlanOptions {
   wantImplants?: boolean;
   /** espessura subcutânea na coxa (mm), se medida */
   thighFatMm?: number;
+  /** trajeto do pedículo já medido (mm, ver pedicleGeometry): usa-se em vez da distância simples */
+  pathMm?: number | null;
 }
 
 /** Dimensões da ilha cutânea: o defeito de pele/mucosa + 10 % para edema e curvatura. */
@@ -39,7 +41,8 @@ export function rankFreeFlaps(d: DefectAnalysis, vessels: RecipientVessel[], o: 
   const art = vessels.find((v) => v.kind === 'artéria');
   const vein = vessels.find((v) => v.kind === 'veia');
   const far = Math.max(art?.distMm ?? 0, vein?.distMm ?? 0);
-  const need = art || vein ? Math.round(pedicleNeeded(far)) : null;
+  // a mesma regra que pedicleGeometry: trajeto + 20 mm de folga para a ansa
+  const need = o.pathMm != null ? Math.round(o.pathMm + 20) : art || vein ? Math.round(pedicleNeeded(far)) : null;
   const paddle = paddleFor(d);
   const boneMm = d.boneVolumeCm3 > 1 ? Math.round(d.boneLengthMm) : null;
   const out: FlapScore[] = [];
@@ -91,6 +94,55 @@ export function rankFreeFlaps(d: DefectAnalysis, vessels: RecipientVessel[], o: 
     }
     if (o.priorNeckRT && f.pedicleMm >= 100) { s += 5; fits.push('Pescoço irradiado: pedículo longo chega a vasos fora do campo (transversa do pescoço).'); }
     out.push({ flap: f, score: Math.round(s), fits, issues, pedicleNeedMm: need, pedicleSpareMm: spare, paddle, boneMm });
+  }
+  return out.sort((a, b) => b.score - a.score);
+}
+
+// ---------------------------------------------------------------- vasos recetores
+export interface RankedRecipient extends RecipientVessel {
+  score: number;
+  anastomosis: 'termino-terminal' | 'termino-lateral';
+  note: string;
+}
+
+/**
+ * Ordena os vasos recetores: ramos da carótida externa (facial, tiroideia superior, lingual, temporal
+ * superficial) e veias do tronco tirolinguofacial / jugular externa primeiro; a carótida (comum ou
+ * sem especificação) e a jugular interna só termino-lateral. No pescoço irradiado ou já esvaziado,
+ * os vasos fora do campo (cervical transversa, temporal superficial, cefálica) sobem.
+ */
+export function rankRecipients(vessels: RecipientVessel[], o: { priorRT?: boolean; vesselDepletedNeck?: boolean } = {}): RankedRecipient[] {
+  const out: RankedRecipient[] = [];
+  for (const v of vessels) {
+    const n = v.name.toLowerCase();
+    let score = 100 - Math.min(80, v.distMm / 2);
+    let anastomosis: RankedRecipient['anastomosis'] = 'termino-terminal';
+    let note = '';
+    const outside = /cervical transversa|temporal superficial|cef[áa]lica|toracoacromial|mam[áa]ria interna/.test(n);
+    if (v.kind === 'artéria') {
+      if (/facial|tiroideia superior|tir[óo]ideia superior|lingual|carótida externa|occipital|temporal superficial|cervical transversa/.test(n)) {
+        score += 30;
+        note = 'Ramo da carótida externa: calibre e fluxo adequados.';
+      } else if (/carótida/.test(n)) {
+        score -= 35;
+        anastomosis = 'termino-lateral';
+        note = 'Carótida comum/sem ramo identificado: só termino-lateral — procurar um ramo da carótida externa.';
+      }
+    } else {
+      if (/jugular externa|tirolinguofacial|facial|tiroideia|retromandibular|cef[áa]lica/.test(n)) {
+        score += 25;
+        note = 'Veia de bom calibre para termino-terminal.';
+      } else if (/jugular interna/.test(n)) {
+        score += 10;
+        anastomosis = 'termino-lateral';
+        note = 'Jugular interna: termino-lateral (ou um ramo do tronco tirolinguofacial).';
+      }
+    }
+    if ((o.priorRT || o.vesselDepletedNeck) && outside) {
+      score += 35;
+      note += ' Fora do campo irradiado/esvaziado.';
+    } else if (o.priorRT && !outside) score -= 10;
+    out.push({ ...v, score: Math.round(score), anastomosis, note: note.trim() });
   }
   return out.sort((a, b) => b.score - a.score);
 }

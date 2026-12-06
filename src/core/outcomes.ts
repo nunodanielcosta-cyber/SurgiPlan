@@ -5,9 +5,10 @@
  * identificáveis: só um código).
  */
 import { tnmAgreement } from './tnm';
+import { parseNodesByLevel } from './neckPostop';
 
-export type OutcomeRegion = 'tiroide' | 'parótida' | 'orofaringe' | 'seios' | 'cavidade oral' | 'pele' | 'base do crânio' | 'osso temporal';
-export const OUTCOME_REGIONS: OutcomeRegion[] = ['tiroide', 'parótida', 'orofaringe', 'seios', 'cavidade oral', 'pele', 'base do crânio', 'osso temporal'];
+export type OutcomeRegion = 'tiroide' | 'parótida' | 'orofaringe' | 'seios' | 'cavidade oral' | 'pele' | 'base do crânio' | 'osso temporal' | 'esvaziamento cervical';
+export const OUTCOME_REGIONS: OutcomeRegion[] = ['tiroide', 'parótida', 'orofaringe', 'seios', 'cavidade oral', 'pele', 'base do crânio', 'osso temporal', 'esvaziamento cervical'];
 
 export type FieldKind = 'select' | 'number' | 'check' | 'text';
 export interface OutcomeField { key: string; label: string; kind: FieldKind; options?: string[] }
@@ -45,6 +46,14 @@ export const REGION_FIELDS: Record<OutcomeRegion, OutcomeField[]> = {
   ],
   pele: [{ key: 'reexc', label: 'Reexcisão', kind: 'check' }, { key: 'slnPos', label: 'Gânglio sentinela positivo', kind: 'check' }, { key: 'flapNec', label: 'Necrose do retalho', kind: 'check' }, MARGIN],
   'base do crânio': [{ key: 'csf', label: 'Fístula de LCR', kind: 'check' }, { key: 'cn', label: 'Défice de pares cranianos novo', kind: 'text' }, { key: 'ica', label: 'Lesão da carótida', kind: 'check' }, MARGIN],
+  'esvaziamento cervical': [
+    { key: 'side', label: 'Lado', kind: 'select', options: ['', 'dta.', 'esq.', 'bilateral'] },
+    { key: 'levelsDone', label: 'Níveis esvaziados', kind: 'text' },
+    { key: 'nodesByLevel', label: 'Gânglios por nível (ex.: IIa 1/12; III 0/8)', kind: 'text' },
+    { key: 'ene', label: 'ENE na peça', kind: 'check' },
+    { key: 'xiDeficit', label: 'Défice do XI (ombro)', kind: 'check' },
+    { key: 'chyle', label: 'Fístula quilosa', kind: 'check' },
+  ],
   'osso temporal': [HB, HB12, { key: 'csf', label: 'Fístula de LCR', kind: 'check' }, { key: 'resUsed', label: 'Ressecção feita', kind: 'select', options: ['', 'LTBR', 'STBR', 'TTBR'] }, MARGIN],
 };
 
@@ -54,7 +63,7 @@ export interface OutcomeRecord {
   region: OutcomeRegion;
   code: string;
   values: Record<string, string | number | boolean>;
-  suggested: { t: string; n: string; stage: string; plan?: string };
+  suggested: { t: string; n: string; stage: string; plan?: string; risk?: Record<string, number> };
   actual: { t?: string; n?: string; stage?: string; plan?: string };
 }
 
@@ -88,6 +97,8 @@ export interface OutcomeStats {
   torsBleed: { n: number; any: number | null; major: number | null };
   planMatch: { n: number; pct: number | null };
   tnm: { n: number; t: number | null; N: number | null; stage: number | null };
+  /** metástase oculta/positiva por nível: doentes com ≥ 1 gânglio positivo / doentes com o nível esvaziado, e risco previsto médio */
+  levels: { level: string; positive: number; dissected: number; pct: number; predictedPct: number | null }[];
   lines: string[];
 }
 
@@ -115,8 +126,24 @@ export function outcomeStats(rows: OutcomeRecord[]): OutcomeStats {
     torsBleed: { n: op.length, any: pct(op.filter((r) => r.values.bleed !== 'não').length, op.length), major: pct(op.filter((r) => /major/.test(String(r.values.bleed))).length, op.length) },
     planMatch: { n: pm.length, pct: pct(planOk.length, pm.length) },
     tnm: { n: tnm.n, t: tnm.t, N: tnm.N, stage: tnm.stage },
+    levels: [],
     lines: [],
   };
+  const lv = new Map<string, { positive: number; dissected: number; pred: number[] }>();
+  for (const r of rows) {
+    if (!r.values.nodesByLevel) continue;
+    for (const [k, v] of Object.entries(parseNodesByLevel(String(r.values.nodesByLevel)))) {
+      const e = lv.get(k) ?? { positive: 0, dissected: 0, pred: [] };
+      e.dissected++;
+      if (v.pos > 0) e.positive++;
+      const p = r.suggested.risk ? Object.entries(r.suggested.risk).find(([l]) => l.toUpperCase() === k)?.[1] : undefined;
+      if (p !== undefined) e.pred.push(p);
+      lv.set(k, e);
+    }
+  }
+  const order = ['IA', 'IB', 'I', 'IIA', 'IIB', 'II', 'III', 'IV', 'VA', 'VB', 'V', 'VI', 'VII'];
+  s.levels = [...lv].map(([level, e]) => ({ level, positive: e.positive, dissected: e.dissected, pct: Math.round((100 * e.positive) / e.dissected), predictedPct: e.pred.length ? Math.round(e.pred.reduce((a, b) => a + b, 0) / e.pred.length) : null }))
+    .sort((a, b) => order.indexOf(a.level) - order.indexOf(b.level));
   const L = s.lines;
   L.push(`${s.n} registo(s): ` + Object.entries(byRegion).map(([k, v]) => `${k} ${v}`).join(', '));
   if (s.margins.n) L.push(`Margens: positivas ${s.margins.positive} %, próximas ${s.margins.close} % (n = ${s.margins.n}).`);
@@ -125,6 +152,7 @@ export function outcomeStats(rows: OutcomeRecord[]): OutcomeStats {
   if (s.hypoca.n) L.push(`Hipocalcemia: transitória ${s.hypoca.transient} %, definitiva ${s.hypoca.permanent} % (n = ${s.hypoca.n}).`);
   if (s.torsBleed.n) L.push(`Hemorragia pós-TORS: ${s.torsBleed.any} % (major ${s.torsBleed.major} %; n = ${s.torsBleed.n}).`);
   if (s.tnm.t !== null || s.tnm.N !== null) L.push(`Concordância do TNM sugerido: T ${s.tnm.t ?? '—'} %, N ${s.tnm.N ?? '—'} %, estádio ${s.tnm.stage ?? '—'} %.`);
+  if (s.levels.length) L.push('Gânglios positivos por nível: ' + s.levels.map((l) => `${l.level} ${l.positive}/${l.dissected} (${l.pct} %${l.predictedPct !== null ? `; previsto ${l.predictedPct} %` : ''})`).join(' · ') + '.');
   if (s.planMatch.n) L.push(`Plano sugerido = plano feito: ${s.planMatch.pct} % (n = ${s.planMatch.n}).`);
   return s;
 }

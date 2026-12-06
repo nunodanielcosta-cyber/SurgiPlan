@@ -3,7 +3,7 @@ import { HN_SITES, tnmSuggestion, type HnSite, type TnmNode, type TnmResult } fr
 import { levelKeys, neckDissectionPlan, type NeckSidePlan } from '../core/neckPlan';
 import { pittsburgh, skullBaseAnalysis, type SkullBaseReport, type TemporalInput } from '../core/lateralSkullBase';
 import { faceReference, faceZone, skinPlan, submandibularAnalysis, type SkinHistology } from '../core/skinGland';
-import { pedicleGeometry, rankFreeFlaps } from '../core/freeFlapPlan';
+import { pedicleGeometry, rankFreeFlaps, rankRecipients } from '../core/freeFlapPlan';
 import { loadOutcomes, OUTCOME_REGIONS, outcomesCSV, outcomeStats, REGION_FIELDS, saveOutcomes, type OutcomeRecord, type OutcomeRegion } from '../core/outcomes';
 import { airwayPlan, type AirwayPlan } from '../core/airwayPlan';
 import { analyzeDefect, recipientVessels } from '../core/reconstruction';
@@ -303,29 +303,33 @@ export class HeadNeckTool {
     if (!diffs.length) throw new Error('Ainda não há ressecções simuladas: faça a ressecção (Oncologia/Cirurgia) primeiro.');
     const def = analyzeDefect(inp.vol, inp.labels, diffs, inp.midX);
     if (!def) throw new Error('As alterações não removeram tecido.');
-    const vessels = inp.structs ? recipientVessels(inp.vol, inp.structs, inp.names, def) : [];
-    const r = rankFreeFlaps(def, vessels, { bmi: num('ff-bmi'), peripheralVascularDisease: chk('ff-pvd'), wantImplants: chk('ff-impl'), priorNeckRT: chk('ff-rt') });
+    const raw = inp.structs ? recipientVessels(inp.vol, inp.structs, inp.names, def) : [];
+    const vessels = rankRecipients(raw, { priorRT: chk('ff-rt') });
     this.clear3D();
-    const best = r[0];
+    // artéria recetora preferida e ponto do vaso mais próximo do centro do defeito
     const art = vessels.find((v) => v.kind === 'artéria');
-    let geo = '';
+    let bp: Vec3 | null = null;
     if (art && inp.structs) {
-      // ponto do vaso mais próximo do centro do defeito
-      const vp = voxelsOf(inp.structs, new Set([art.id])).filter((_, q) => q % 3 === 0).map((i) => posOf(inp.vol, i));
-      let bp = vp[0], bd = Infinity;
-      for (const p of vp) {
+      let bd = Infinity;
+      for (const i of voxelsOf(inp.structs, new Set([art.id])).filter((_, q) => q % 3 === 0)) {
+        const p = posOf(inp.vol, i);
         const d = Math.hypot(p[0] - def.centroid[0], p[1] - def.centroid[1], p[2] - def.centroid[2]);
         if (d < bd) { bd = d; bp = p; }
       }
-      if (bp) {
-        const g = pedicleGeometry(def.centroid, bp, best.flap.pedicleMm);
-        this.line('ff-pedicle', def.centroid, bp, 1.3, g.ok ? '#22c55e' : '#ef4444');
-        this.sphere('ff-def', def.centroid, 3, '#f472b6');
-        geo = row('Pedículo até ' + esc(art.name), `linha reta ${g.straightMm} mm · trajeto ≈ ${g.pathMm} mm · ${best.flap.name}: ${best.flap.pedicleMm} mm → <b class="${g.ok ? 'ok' : 'warnc'}">folga ${g.spareMm} mm</b>`);
-      }
     }
+    const geo0 = bp ? pedicleGeometry(def.centroid, bp, 0) : null;
+    const r = rankFreeFlaps(def, vessels, { bmi: num('ff-bmi'), peripheralVascularDisease: chk('ff-pvd'), wantImplants: chk('ff-impl'), priorNeckRT: chk('ff-rt'), pathMm: geo0?.pathMm ?? null });
+    const best = r[0];
+    let geo = '';
+    if (bp && art && geo0) {
+      const g = pedicleGeometry(def.centroid, bp, best.flap.pedicleMm);
+      this.line('ff-pedicle', def.centroid, bp, 1.3, g.ok ? '#22c55e' : '#ef4444');
+      this.sphere('ff-def', def.centroid, 3, '#f472b6');
+      geo = row('Pedículo até ' + esc(art.name), `linha reta ${g.straightMm} mm · trajeto ≈ ${g.pathMm} mm + 20 mm de ansa · ${esc(best.flap.name)}: ${best.flap.pedicleMm} mm → <b class="${g.ok ? 'ok' : 'warnc'}">folga ${g.spareMm} mm</b>`);
+    }
+    const vrow = vessels.slice(0, 5).map((v, i) => `${i < 2 ? '<b>' : ''}${esc(v.name)}${i < 2 ? '</b>' : ''} ${fmt(v.distMm)} mm · ${v.anastomosis}${v.note ? ` <span class="muted">— ${esc(v.note)}</span>` : ''}`).join('<br>');
     $('ff-report').innerHTML =
-      `<table class="tbl">${row('Defeito', `${fmt(def.volumeCm3, 1)} cm³${def.boneVolumeCm3 > 1 ? ` · osso ${fmt(def.boneLengthMm)} mm` : ''}${best.paddle ? ` · ilha ≈ ${best.paddle.lengthMm} × ${best.paddle.widthMm} mm` : ''}${def.throughAndThrough ? ' · transfixivo' : ''}`)}${row('Vasos recetores', vessels.slice(0, 4).map((v) => `${esc(v.name)} ${fmt(v.distMm)} mm`).join(' · ') || 'sem vasos segmentados')}${geo}</table>` +
+      `<table class="tbl">${row('Defeito', `${fmt(def.volumeCm3, 1)} cm³${def.boneVolumeCm3 > 1 ? ` · osso ${fmt(def.boneLengthMm)} mm` : ''}${best.paddle ? ` · ilha ≈ ${best.paddle.lengthMm} × ${best.paddle.widthMm} mm` : ''}${def.throughAndThrough ? ' · transfixivo' : ''}`)}${row('Vasos recetores', vrow || 'sem vasos segmentados')}${geo}</table>` +
       `<table class="tbl"><tr><th>Retalho</th><th>Pontos</th><th>A favor / contra</th></tr>${r.slice(0, 5).map((x, i) => `<tr><td>${i === 0 ? '<b>' : ''}${esc(x.flap.name)}${i === 0 ? '</b>' : ''}</td><td>${x.score}</td><td>${x.fits.map((f) => `<span class="ok">✓ ${esc(f)}</span>`).join('<br>')}${x.issues.length ? '<br>' : ''}${x.issues.map((f) => `<span class="warnc">✕ ${esc(f)}</span>`).join('<br>')}</td></tr>`).join('')}</table>`;
     this.d.log(`Retalho livre: ${esc(best.flap.name)} (${best.score}) · pedículo necessário ${fmt(best.pedicleNeedMm)} mm`);
   }
