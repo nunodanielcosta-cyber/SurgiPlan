@@ -1,6 +1,6 @@
 import { segmentMetabolic, volumeCenter, type RigidParams } from '../core/fusion';
 import { meshLabel } from '../core/meshing';
-import { doseStats, DVH_LEVELS, type DoseStats } from '../core/rtdose';
+import { combineDoses, doseStats, DVH_LEVELS, type DoseStats } from '../core/rtdose';
 import type { StructureDef } from '../core/structures';
 import type { Vec3, Volume } from '../core/volume';
 import type { FusionLayer } from '../viewer/sliceView';
@@ -62,6 +62,7 @@ export class FusionTool {
     $('fu-dose-sel').onchange = () => this.showDose().catch((e) => this.d.toast(e.message));
     $('fu-dose-iso').onclick = () => this.isodose();
     $('fu-dvh-struct').onchange = () => this.drawDVH();
+    $('fu-sum-run').onclick = () => this.sumDoses().catch((e) => this.d.toast(e.message));
   }
 
   /** Recebe ficheiros (de uma pasta, ficheiros soltos ou do PACS). */
@@ -95,6 +96,9 @@ export class FusionTool {
       this.doseList = r.doses;
       const sel = $('fu-dose-sel') as HTMLSelectElement;
       sel.innerHTML = r.doses.map((x: DoseInfo) => `<option value="${x.index}">${x.description || 'Dose'} · ${x.summation} · máx ${fmt(x.maxDose)} ${x.units}</option>`).join('');
+      $('fu-sum-list').innerHTML = r.doses
+        .map((x: DoseInfo) => `<label class="row"><input type="checkbox" class="fu-sum-on" data-i="${x.index}" checked /> ${x.description || 'Dose ' + (x.index + 1)} (máx ${fmt(x.maxDose)} Gy) · frações <input type="number" class="fu-sum-fx" data-i="${x.index}" value="${Math.max(1, Math.round(x.maxDose / 2.1))}" min="1" step="1" style="width:4.5em" /></label>`)
+        .join('');
       $('fu-dose').classList.remove('hidden');
       await this.showDose();
     }
@@ -225,6 +229,43 @@ export class FusionTool {
     const v = this.d.volume();
     if (!v || !this.doseList.length) return;
     const info = this.doseList[Number(($('fu-dose-sel') as HTMLSelectElement).value) || 0];
+    const r = await this.doseGrid(info);
+    this.dose = { data: r.data, max: r.max, info };
+    $('fu-dose-info').innerHTML = `${info.type} · ${info.summation} · máx. na grelha da TAC ${fmt(r.max)} Gy · ${r.note}`;
+    this.computeStats();
+    this.d.render();
+  }
+
+  /** Soma dos cursos escolhidos (física ou EQD2), mostrada como a dose atual. */
+  async sumDoses() {
+    const v = this.d.volume();
+    if (!v || !this.doseList.length) throw new Error('Carregue primeiro os RTDOSE.');
+    const on = [...document.querySelectorAll<HTMLInputElement>('.fu-sum-on')].filter((c) => c.checked).map((c) => Number(c.dataset.i));
+    if (!on.length) throw new Error('Escolha pelo menos um curso.');
+    const mode = ($('fu-sum-mode') as HTMLSelectElement).value as 'física' | 'EQD2';
+    const ab = Number(($('fu-sum-ab') as HTMLSelectElement).value) || 3;
+    const courses: { data: Float32Array; fractions: number }[] = [];
+    const notes: string[] = [];
+    for (const i of on) {
+      const info = this.doseList.find((d) => d.index === i)!;
+      const r = await this.doseGrid(info);
+      const fx = Number((document.querySelector(`.fu-sum-fx[data-i="${i}"]`) as HTMLInputElement | null)?.value) || 1;
+      courses.push({ data: r.data, fractions: fx });
+      notes.push(`${info.description || 'Dose ' + (i + 1)}: ${fx} fr.`);
+    }
+    const data = combineDoses(courses, mode, ab);
+    let max = 0;
+    for (let i = 0; i < data.length; i++) if (data[i] > max) max = data[i];
+    const base = this.doseList.find((d) => d.index === on[0])!;
+    this.dose = { data, max, info: { ...base, description: mode === 'EQD2' ? `EQD2 (α/β ${ab})` : 'Soma física', summation: `${on.length} curso(s)` } };
+    $('fu-dose-info').innerHTML = `${mode === 'EQD2' ? `EQD2 com α/β = ${ab} Gy` : 'Dose física somada'} · ${notes.join(' + ')} · máx. ${fmt(max)} Gy${mode === 'EQD2' ? ' (Gy EQD2)' : ''}`;
+    this.computeStats();
+    this.d.render();
+    this.d.log(`Dose ${mode === 'EQD2' ? `EQD2 (α/β ${ab})` : 'física'} somada de ${on.length} curso(s): máx. ${fmt(max)} Gy`);
+  }
+
+  private async doseGrid(info: DoseInfo): Promise<{ data: Float32Array; max: number; note: string }> {
+    const v = this.d.volume()!;
     const prim = this.d.primaryFrame();
     let params: RigidParams | undefined, note = '';
     if (info.frameOfReferenceUID && info.frameOfReferenceUID === prim) note = 'mesmo referencial que a TAC';
@@ -237,10 +278,7 @@ export class FusionTool {
       [],
       'A reamostrar a dose…',
     );
-    this.dose = { data: r.data, max: r.max, info };
-    $('fu-dose-info').innerHTML = `${info.type} · ${info.summation} · máx. na grelha da TAC ${fmt(r.max)} Gy · ${note}`;
-    this.computeStats();
-    this.d.render();
+    return { data: r.data, max: r.max, note };
   }
 
   private computeStats() {

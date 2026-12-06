@@ -304,6 +304,16 @@
               <label>Isodose 3D (Gy) <input type="number" id="fu-iso-level" value="60" step="5" /></label>
             </div>
             <div class="row"><button class="btn" id="fu-dose-iso">Mostrar isodose 3D</button></div>
+            <details class="ai" id="fu-sum-box">
+              <summary>Somar cursos / EQD2 (reirradiação)</summary>
+              <p class="muted small">Carregue os RTDOSE de cada curso (ficheiros soltos acrescentam-se à lista). Em EQD2 cada curso é convertido com o seu n.º de frações e depois somado (modelo linear-quadrático, sem recuperação entre cursos).</p>
+              <div id="fu-sum-list" class="small"></div>
+              <div class="row small">
+                <label>Modo <select id="fu-sum-mode"><option value="EQD2">EQD2</option><option value="física">dose física</option></select></label>
+                <label>α/β <select id="fu-sum-ab"><option value="3">3 Gy (tardios, osso)</option><option value="10">10 Gy (tumor)</option><option value="2">2 Gy (medula)</option></select></label>
+                <button class="btn" id="fu-sum-run">Somar</button>
+              </div>
+            </details>
             <div id="fu-dose-table" class="small"></div>
             <label class="small">DVH <select id="fu-dvh-struct"></select></label>
             <div id="fu-dvh"></div>

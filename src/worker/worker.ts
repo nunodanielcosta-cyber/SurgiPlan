@@ -223,7 +223,8 @@ ctx.onmessage = async (ev: MessageEvent<WorkerRequest>) => {
             warnings.push((e as Error).message);
           }
         }
-        if (newDoses.length && req.slot !== 'postop') doses = newDoses;
+        // só RTDOSE (sem imagens): acrescenta aos cursos já carregados, para os poder somar
+        if (newDoses.length && req.slot !== 'postop') doses = slices.length ? newDoses : [...doses, ...newDoses];
         const series = summarizeSeries(slices);
         let info = null;
         let selected = '';

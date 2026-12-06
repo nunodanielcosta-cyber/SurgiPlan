@@ -198,3 +198,30 @@ export function doseStats(dose: Float32Array, structs: Uint8Array, id: number, n
     d2cc: n >= n2cc ? vals[n - n2cc] : vals[0], v, dvh: { dose: dx, pct },
   };
 }
+
+/**
+ * Dose equivalente em frações de 2 Gy (modelo linear-quadrático): EQD2 = D·(d + α/β)/(2 + α/β),
+ * com d = D/n por voxel. α/β típicos: 10 (tumor, mucosa aguda), 3 (tecidos tardios, osso), 2 (medula).
+ */
+export function toEQD2(dose: Float32Array, fractions: number, alphaBeta: number): Float32Array {
+  const n = Math.max(1, fractions), out = new Float32Array(dose.length);
+  for (let i = 0; i < dose.length; i++) {
+    const D = dose[i];
+    out[i] = D > 0 ? (D * (D / n + alphaBeta)) / (2 + alphaBeta) : 0;
+  }
+  return out;
+}
+
+/**
+ * Soma de cursos (na mesma grelha): física (Gy) ou em EQD2 (cada curso convertido com o seu
+ * número de frações e depois somado — adequado à reirradiação).
+ */
+export function combineDoses(courses: { data: Float32Array; fractions: number }[], mode: 'física' | 'EQD2', alphaBeta = 3): Float32Array {
+  if (!courses.length) throw new Error('Escolha pelo menos um curso de dose.');
+  const out = new Float32Array(courses[0].data.length);
+  for (const c of courses) {
+    const d = mode === 'EQD2' ? toEQD2(c.data, c.fractions, alphaBeta) : c.data;
+    for (let i = 0; i < out.length; i++) out[i] += d[i];
+  }
+  return out;
+}
