@@ -18,6 +18,7 @@ const TESTS = [
   ['e2e-mandible', [out]],
   ['e2e-oncology', [out]],
   ['e2e-airway', [out]],
+  ['e2e-larynx', [out]],
   ['e2e-recon', [out]],
   ['e2e-or', [out]],
   ['e2e-realism', ['fantoma', out]],

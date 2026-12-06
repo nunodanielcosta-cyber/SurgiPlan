@@ -215,6 +215,19 @@ desfechos (Cormack-Lehane, técnica, traqueotomia) com exportação CSV, para no
 - **Níveis do esvaziamento cervical** (IA, IB, IIA, IIB, III, IV, VA, VB, VI) como regiões 3D, por lado.
 - **Trajetos estimados** do nervo espinhal acessório e do ramo marginal mandibular (estruturas críticas).
 
+### Laringe e hipofaringe
+
+Cartões **Oncologia › Laringe e hipofaringe** e **Reconstrução › Faringe e traqueostoma** (código em `src/core/larynx.ts`):
+
+- **Subsítios e T sugerido (TNM 8.ª ed.)** — referências a partir do hioide e das cartilagens tiroide e cricoide (plano glótico estimado), percentagem do tumor em supraglote/glote/subglote, seios piriformes, parede posterior, retrocricoide e esófago cervical; comissuras, linha média, espaços pré-epiglótico e paraglótico, contacto com cartilagens, extensão subglótica, tecido extralaríngeo, distância à coluna e envolvimento carotídeo. A mobilidade, a aritenoide fixa, a radioterapia prévia e a função pulmonar são indicadas à mão. As medidas que a TAC não garante (invasão cartilagínea, espaços, plano glótico) aparecem a âmbar com **?**.
+- **Laringectomias** — cordectomia (tipo ELS I–VI), supraglótica horizontal, supracricoide CHEP/CHP, hemilaringectomia vertical, total, total + faringectomia parcial e faringolaringectomia, cada uma com critérios de elegibilidade (✓/✕/?) e veredito; peça em 3D com margem ao tumor e aplicação ao plano (entra no histórico, no relatório e na comparação A/B).
+- **Defeito faríngeo** — mucosa que fica no ponto mais estreito, defeito circunferencial, comprimento e entrada torácica → encerramento primário, retalho em remendo ou reconstrução tubular (ALT/radial/jejuno).
+- **Margem inferior e extensões** — distâncias à cricoide, fúrcula e hioide, anéis traqueais, indicação de tiroidectomia e níveis do esvaziamento por subsítio.
+- **Traqueostoma e prótese fonatória** — nível e diâmetros da traqueia, profundidade pele–traqueia, espessura da parede traqueoesofágica (pelo ar do esófago ou pelo seu centro) e tamanho de prótese sugerido para punção primária.
+- **Exposição transoral e endoscopia virtual** — linha de vista incisivos → comissura anterior em 3D com classificação (favorável/intermédia/difícil, usando também as distâncias tiro/hiomentonianas do relatório de via aérea) e percurso endoscópico da orofaringe à traqueia (deslizador, ▶, Esc para sair).
+
+São estimativas geométricas para apoio à decisão: confirmar sempre com endoscopia, palpação/mobilidade e RM.
+
 ### Reconstrução
 
 - **Análise do defeito** das ressecções simuladas: volume, pele (área e dimensões), forro mucoso, osso (comprimento

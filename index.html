@@ -316,6 +316,44 @@
           <div id="on-report" class="small"></div>
         </section>
 
+        <section class="card" data-tab="oncologia" id="lx-card">
+          <h2>Laringe e hipofaringe</h2>
+          <p class="muted small">Subsítios do tumor e T sugerido (TNM 8), margem inferior e extensões, opções de laringectomia com critérios, peça em 3D com margem, exposição transoral e endoscopia virtual. Use a estrutura «Tumor» do cartão acima; as medidas incertas na TAC aparecem a âmbar com <i class="lx-q">?</i>.</p>
+          <div class="grid2">
+            <label>Mobilidade da corda/hemilaringe
+              <select id="lx-mob"><option value="desconhecida">não indicada</option><option value="normal">normal</option><option value="reduzida">reduzida</option><option value="fixa">fixa</option></select>
+            </label>
+            <label>Lado da peça
+              <select id="lx-side"><option value="auto">do tumor</option><option value="direito">direito</option><option value="esquerdo">esquerdo</option></select>
+            </label>
+            <label class="chk"><input type="checkbox" id="lx-aryt" /> aritenoide fixa</label>
+            <label class="chk"><input type="checkbox" id="lx-rt" /> radioterapia prévia</label>
+            <label class="chk"><input type="checkbox" id="lx-lung" checked /> função pulmonar adequada</label>
+          </div>
+          <button class="btn primary wide" id="lx-run">Analisar laringe e hipofaringe</button>
+          <div id="lx-report" class="small"></div>
+          <p class="ck-h">Laringectomia</p>
+          <label class="small">Técnica <select id="lx-res"></select></label>
+          <div id="lx-criteria"></div>
+          <div class="row">
+            <button class="btn" id="lx-preview" disabled>Ver peça e margem</button>
+            <button class="btn primary" id="lx-apply" disabled>Aplicar ao plano</button>
+            <button class="btn ghost" id="lx-clear">Limpar</button>
+          </div>
+          <div id="lx-margin"></div>
+          <p class="ck-h">Exposição e endoscopia</p>
+          <div class="row">
+            <button class="btn" id="lx-expo" disabled>Exposição transoral</button>
+            <button class="btn" id="lx-endo" disabled>Endoscopia virtual</button>
+          </div>
+          <div id="lx-endo-ctl" class="hidden lx-endo-ctl">
+            <button class="btn sm" id="lx-endo-play" title="Percorrer">▶</button>
+            <input type="range" id="lx-endo-pos" min="0" max="10" step="1" value="0" />
+            <span id="lx-endo-where" class="small muted"></span>
+          </div>
+          <div id="lx-expo-report"></div>
+        </section>
+
         <section class="card" data-tab="reconstrucao">
           <h2>Reconstrução</h2>
           <p class="muted small">Analisa o defeito das ressecções simuladas, sugere a reconstrução, mede a distância aos vasos recetores e avalia o arco de rotação dos retalhos pediculados (geodésica sobre a pele a partir do pivô).</p>
@@ -352,6 +390,13 @@
             <label class="small"><input type="checkbox" id="rc-paddle" checked /> ilha cutânea</label>
             <button class="btn" id="rc-apply">Preencher defeito</button>
           </div>
+        </section>
+
+        <section class="card" data-tab="reconstrucao" id="lx-recon-card">
+          <h2>Faringe e traqueostoma</h2>
+          <p class="muted small">Após laringectomia total ou faringolaringectomia: mucosa faríngea que fica, defeito circunferencial e comprimento, reconstrução recomendada, posição e diâmetro do traqueostoma e tamanho da prótese fonatória pela parede traqueoesofágica.</p>
+          <button class="btn wide" id="lx-recon-run">Calcular defeito e traqueostoma</button>
+          <div id="lx-recon" class="small"></div>
         </section>
 
         <section class="card" data-tab="reconstrucao" id="mirror-card">

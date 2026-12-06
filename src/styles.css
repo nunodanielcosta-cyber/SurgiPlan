@@ -595,3 +595,26 @@ ul.ck li.ck-ok label b { color: var(--muted); font-weight: 500; }
 :root[data-theme='light'] #statusbar { background: rgba(255, 255, 255, 0.92); border-top: 1px solid var(--line); }
 @media (max-width: 1719px) { .tb-brand { width: auto; } #topbar { gap: 12px; } }
 .tb-case { overflow: hidden; }
+
+/* ---------------------------------------------------------------- laringe e hipofaringe */
+.lx-unc { color: var(--warn); border-bottom: 1px dashed currentColor; cursor: help; }
+.lx-unc i, .lx-q { font-style: normal; font-weight: 700; font-size: 10px; display: inline-grid; place-items: center; width: 13px; height: 13px; border-radius: 50%; border: 1px solid var(--warn); color: var(--warn); vertical-align: 1px; }
+.lx-t { display: flex; align-items: baseline; gap: 10px; margin: 10px 0 2px; }
+.lx-t b { font-size: 26px; font-weight: 750; letter-spacing: -0.5px; color: var(--accent); }
+.lx-t span { color: var(--muted); font-size: 12px; }
+.lx-why { margin: 2px 0 6px; padding-left: 18px; }
+.lx-bars { display: grid; gap: 4px; }
+.lx-bars div { display: grid; grid-template-columns: minmax(0, 1.25fr) 2fr 44px; align-items: center; gap: 8px; font-size: 11.5px; }
+.lx-bars i { display: block; height: 7px; border-radius: 4px; background: var(--panel-3); position: relative; overflow: hidden; }
+.lx-bars i::after { content: ''; position: absolute; inset: 0 auto 0 0; width: var(--w); background: linear-gradient(90deg, var(--teal), var(--accent)); border-radius: 4px; }
+.lx-bars b { text-align: right; font-weight: 600; }
+ul.ck.lx-crit li { padding: 5px 7px; }
+ul.ck.lx-crit li > i { width: 16px; height: 16px; font-size: 10px; }
+ul.ck.lx-crit li.ck-warn > i { background: #ef4444; border-color: #ef4444; color: #fff; }
+ul.ck.lx-crit li.ck-warn { border-color: rgba(239, 68, 68, 0.35); }
+.lx-verdict.ok { color: var(--ok); }
+.lx-verdict.warn { color: var(--warn); }
+.lx-verdict.no { color: #ef4444; }
+.lx-endo-ctl { display: flex; align-items: center; gap: 8px; margin-top: 6px; }
+.lx-endo-ctl input[type='range'] { flex: 1; }
+#lx-res { width: 100%; }

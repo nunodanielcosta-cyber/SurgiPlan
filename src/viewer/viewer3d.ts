@@ -39,6 +39,8 @@ export class Viewer3D {
   private clipPlanes: THREE.Plane[] = [];
   private needsRender = true;
   private headLight = new THREE.DirectionalLight(0xffffff, 1.6);
+  /** luz do endoscópio (só no modo de endoscopia virtual) */
+  private endoLight = new THREE.PointLight(0xfff1e6, 0, 0, 0);
   /** cores atuais de cada tecido (para a superfície corporal colorida por vértice) */
   private palette = new Map<number, THREE.Color>();
   private vertexLabels = new Map<number, Uint8Array>();
@@ -92,6 +94,7 @@ export class Viewer3D {
     this.scene.add(this.hemi);
     this.scene.add(this.ambient);
     this.camera.add(this.headLight);
+    this.camera.add(this.endoLight);
     this.headLight.position.set(150, 250, 0);
     this.scene.add(this.lightTarget);
     this.headLight.target = this.lightTarget;
@@ -105,7 +108,7 @@ export class Viewer3D {
       requestAnimationFrame(loop);
       if (this.renderer.xr.isPresenting) return;
       if (this.ext) this.applyExternal();
-      else this.controls.update();
+      else if (!this.endo) this.controls.update();
       if (this.needsRender) {
         this.needsRender = false;
         this.draw();
@@ -133,7 +136,7 @@ export class Viewer3D {
 
   /** Desenha um fotograma (com pós-processamento no modo realista). */
   private draw() {
-    if (this.cinematic && !this.ext && !this.transparentBg && this.cine.ready) {
+    if (this.cinematic && !this.ext && !this.endo && !this.transparentBg && this.cine.ready) {
       this.drawCinematic();
       return;
     }
@@ -534,7 +537,7 @@ export class Viewer3D {
 
   private customs = new Map<string, THREE.Mesh>();
   /** Malhas auxiliares (ex.: segmentos de fíbula planeados). mesh = null remove. */
-  setCustomMesh(name: string, mesh: (MeshData & { colors?: Float32Array }) | null, color = '#ffffff', opacity = 1) {
+  setCustomMesh(name: string, mesh: (MeshData & { colors?: Float32Array }) | null, color = '#ffffff', opacity = 1, xray = false) {
     const old = this.customs.get(name);
     if (old) {
       old.geometry.dispose();
@@ -550,10 +553,34 @@ export class Viewer3D {
       const mat = new THREE.MeshStandardMaterial({ color: mesh.colors ? '#ffffff' : color, vertexColors: !!mesh.colors, roughness: 0.6, transparent: opacity < 1, opacity, side: THREE.DoubleSide });
       mat.clippingPlanes = this.clipPlanes;
       patchBackfaceBias(mat, 0.35, 0.2);
+      if (xray) {
+        // visível através dos tecidos (peças, trajetos)
+        mat.depthTest = false;
+        mat.depthWrite = false;
+        mat.transparent = true;
+      }
       const m = new THREE.Mesh(g, mat);
       m.name = name;
+      if (xray) m.renderOrder = 60;
       this.customs.set(name, m);
       this.patient.add(m);
+    }
+    this.needsRender = true;
+  }
+
+  private isolated: Map<THREE.Object3D, boolean> | null = null;
+  /** Mostra só as malhas próprias com este prefixo (ex.: endoscopia virtual); null repõe a visibilidade. */
+  isolateCustom(prefix: string | null) {
+    if (this.isolated) {
+      for (const [o, v] of this.isolated) o.visible = v;
+      this.isolated = null;
+    }
+    if (prefix !== null) {
+      this.isolated = new Map();
+      for (const o of this.patient.children) {
+        this.isolated.set(o, o.visible);
+        o.visible = this.customs.get(o.name) === o && o.name.startsWith(prefix);
+      }
     }
     this.needsRender = true;
   }
@@ -761,6 +788,47 @@ export class Viewer3D {
     this.camera.matrixAutoUpdate = false;
     this.camera.matrix.copy(viewScene.invert());
     this.camera.matrixWorldNeedsUpdate = true;
+    this.needsRender = true;
+  }
+
+  // ---------------------------------------------------------------- endoscopia virtual
+  private endo: { pos: THREE.Vector3; quat: THREE.Quaternion; up: THREE.Vector3; fov: number; near: number; target: THREE.Vector3 } | null = null;
+
+  /** true enquanto a câmara está em modo de endoscopia virtual */
+  get endoscopeActive() {
+    return !!this.endo;
+  }
+
+  /**
+   * Câmara de endoscópio dentro do doente (LPS, mm): olho, ponto para onde olha e direção "para cima"
+   * no ecrã (ex.: anterior). null repõe a câmara orbital.
+   */
+  setEndoscope(eye: [number, number, number] | null, look?: [number, number, number], up: [number, number, number] = [0, -1, 0], fovDeg = 75) {
+    const cam = this.camera;
+    if (eye && look) {
+      if (!this.endo) this.endo = { pos: cam.position.clone(), quat: cam.quaternion.clone(), up: cam.up.clone(), fov: cam.fov, near: cam.near, target: this.controls.target.clone() };
+      this.controls.enabled = false;
+      cam.fov = fovDeg;
+      cam.near = 0.2;
+      this.endoLight.intensity = 1.3;
+      cam.position.copy(this.toScene(eye));
+      cam.up.copy(this.toScene(up)).normalize();
+      cam.lookAt(this.toScene(look));
+      cam.updateProjectionMatrix();
+    } else if (this.endo) {
+      const e = this.endo;
+      this.endo = null;
+      this.endoLight.intensity = 0;
+      cam.position.copy(e.pos);
+      cam.quaternion.copy(e.quat);
+      cam.up.copy(e.up);
+      cam.fov = e.fov;
+      cam.near = e.near;
+      cam.updateProjectionMatrix();
+      this.controls.target.copy(e.target);
+      this.controls.enabled = true;
+      this.controls.update();
+    }
     this.needsRender = true;
   }
 

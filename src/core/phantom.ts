@@ -77,6 +77,7 @@ export const PHANTOM_STRUCTURES: { name: string; critical: boolean }[] = [
   { name: 'Cartilagem tiroide', critical: false },
   { name: 'Tumor (fantoma)', critical: false },
   { name: 'Tronco braquiocefálico', critical: true },
+  { name: 'Esófago', critical: false },
 ];
 
 /**
@@ -189,6 +190,10 @@ export function makePhantomWithStructures(spacing = 1.2): { volume: Volume; stru
   const thyroidL = ellipsoid([17, -30, -128], [10, 9, 22]);
   const thyroidR = ellipsoid([-17, -30, -128], [10, 9, 22]);
   const larynx = ellipsoid([0, -30, -100], [17, 15, 18]);
+  // parede da hipofaringe (constritores) atrás da laringe e esófago cervical (com pouco ar no lúmen)
+  const hypopharynx = ellipsoid([0, -4, -102], [17, 9, 24]);
+  const esophagus = capsule([0, -9, -200], [0, -9, -122], 6);
+  const esoLumen = capsule([0, -9, -200], [0, -9, -130], 1.8);
   const submandL = ellipsoid([34, -42, -62], [14, 12, 10]);
   const submandR = ellipsoid([-34, -42, -62], [14, 12, 10]);
   const parotidL = ellipsoid([54, -4, -18], [11, 20, 24]);
@@ -252,6 +257,11 @@ export function makePhantomWithStructures(spacing = 1.2): { volume: Volume; stru
         if (paraL(x, y, z) < 0 || paraR(x, y, z) < 0) hu = 52;
         if (strapL(x, y, z) < 0 || strapR(x, y, z) < 0) hu = 50;
         if (larynx(x, y, z) < 0) hu = 45;
+        if (hypopharynx(x, y, z) < 0) hu = 45;
+        if (esophagus(x, y, z) < 0) {
+          hu = 42;
+          if (structs[p] === 0) structs[p] = 20;
+        }
         if (thyroidL(x, y, z) < 0 || thyroidR(x, y, z) < 0) hu = 85;
         if (submandL(x, y, z) < 0 || submandR(x, y, z) < 0) hu = 48;
         if (parotidL(x, y, z) < 0 || parotidR(x, y, z) < 0) hu = 20;
@@ -321,7 +331,7 @@ export function makePhantomWithStructures(spacing = 1.2): { volume: Volume; stru
         // Ar
         if (
           maxSinusL(x, y, z) < 0 || maxSinusR(x, y, z) < 0 || frontalSinus(x, y, z) < 0 ||
-          nasalCav(x, y, z) < 0 || airway(x, y, z) < 0 || oral(x, y, z) < 0
+          nasalCav(x, y, z) < 0 || airway(x, y, z) < 0 || oral(x, y, z) < 0 || esoLumen(x, y, z) < 0
         ) hu = -990;
         if (tumorSDF(x, y, z) < 0) {
           hu = 62;
