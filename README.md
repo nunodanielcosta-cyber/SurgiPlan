@@ -1,3 +1,5 @@
+<p align="center"><img src="public/icon.svg" width="96" alt="SurgiPlan"></p>
+
 # SurgiPlan — planeamento cirúrgico 3D em cabeça e pescoço
 
 Reconstrução 3D do doente a partir de **TAC ou RM (DICOM)**, com segmentação por planos anatómicos
@@ -51,6 +53,16 @@ ONNX Runtime só em WebAssembly, sem WebGPU) que funciona sem os cabeçalhos COO
 thread. `npm run build` continua a gerar `dist/` completo (WebGPU + multi-thread quando o servidor envia COOP/COEP).
 
 ## Interface
+
+- **Procurar (⌘K / Ctrl+K, ou `/`)**: encontra qualquer ferramenta, secção ou botão pelo nome (sem acentos,
+  com sinónimos como «opg», «pdf», «dente»), abre a etapa certa, destaca o cartão e executa a ação.
+- **Verificação**: lista de verificação do plano antes do bloco. Itens verificados automaticamente (exame
+  DICOM, segmentação, estruturas críticas marcadas e poupadas, margem ao tumor, reconstrução do defeito
+  ósseo, implantes, via aérea, plano guardado, relatório) e itens confirmados pela equipa (identidade e
+  lado, reunião multidisciplinar, consentimento, anestesia, guias esterilizados). Cada item em falta tem
+  um botão «Ir»; a lista entra no relatório e é guardada com o plano.
+- **Tema claro/escuro** (botão lua/sol): o tema claro é mais legível com muita luz; as vistas 2D ficam
+  sempre com fundo preto. A escolha fica guardada no navegador.
 
 - **Barra superior** — exame aberto (com selo DICOM / NÃO DICOM / DEMONSTRAÇÃO / PLANO) e ações rápidas:
   Abrir, Guardar, Desfazer/Refazer, Relatório, Bloco, Doente e Ajuda (?).

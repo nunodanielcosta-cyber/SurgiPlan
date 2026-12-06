@@ -79,7 +79,11 @@ export function setModeHint(mode: string) {
   $('st-mode').innerHTML = MODE_HINTS[mode] ?? '';
 }
 
+let caseKind: 'none' | 'dicom' | 'nondicom' | 'demo' | 'plan' = 'none';
+export const getCaseKind = () => caseKind;
+
 export function setCase(info: { name: string; detail: string; kind: 'dicom' | 'nondicom' | 'demo' | 'plan' } | null) {
+  caseKind = info ? info.kind : 'none';
   const el = $('tb-case').querySelector('.tb-case-name')!;
   const badge = $('tb-badge');
   if (!info) {

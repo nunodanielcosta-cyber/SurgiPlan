@@ -702,10 +702,19 @@ export class Viewer3D {
   private ext: { pose: ExtPose; map: { s: number; ox: number; oy: number } } | null = null;
   private savedCam: { pos: THREE.Vector3; quat: THREE.Quaternion; up: THREE.Vector3 } | null = null;
 
+  private clearHex = 0x14181f;
+  /** Cor de fundo da vista 3D (tema claro/escuro). */
+  setBackground(hex: number) {
+    this.clearHex = hex;
+    this.background.setHex(hex);
+    this.renderer.setClearColor(hex, this.transparentBg ? 0 : 1);
+    this.needsRender = true;
+  }
+
   /** Fundo transparente (vídeo da câmara por baixo do modelo). */
   setTransparent(on: boolean) {
     this.transparentBg = on;
-    this.renderer.setClearColor(0x14181f, on ? 0 : 1);
+    this.renderer.setClearColor(this.clearHex, on ? 0 : 1);
     this.needsRender = true;
   }
 

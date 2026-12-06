@@ -13,7 +13,7 @@ function serviceWorker(): Plugin {
         .filter((f) => (f.type === 'chunk' ? f.code.length : (f.source as any).length) < 2_000_000)
         .map((f) => f.fileName)
         .filter((n) => n !== 'sw.js');
-      const pre = ['./', ...files, 'manifest.webmanifest', 'icon.svg', 'icon-192.png', 'icon-512.png'];
+      const pre = ['./', ...files, 'manifest.webmanifest', 'icon.svg', 'icon-192.png', 'icon-512.png', 'icon-maskable-512.png', 'apple-touch-icon.png'];
       const version = Date.now().toString(36);
       const code = readFileSync('src/pwa/sw.template.js', 'utf8').replace('__VERSION__', version).replace('__VERSION__', version).replace('__PRECACHE__', JSON.stringify(pre));
       this.emitFile({ type: 'asset', fileName: 'sw.js', source: code });

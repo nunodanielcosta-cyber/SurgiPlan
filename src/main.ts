@@ -31,11 +31,14 @@ import { ImplantTool } from './ui/implantTool';
 import { PanoTool } from './ui/panoTool';
 import { PostopTool } from './ui/postopTool';
 import { CompareTool } from './ui/compareTool';
+import { ChecklistTool } from './ui/checklistTool';
+import { CommandPalette } from './ui/commandPalette';
+import { initTheme } from './ui/theme';
 import { VoiceControl } from './ui/voiceControl';
 import { planMetrics } from './core/planCompare';
 import { ImageImport, isImageFile } from './ui/imageImport';
 import { adaptSegParams } from './core/imageStack';
-import { initShell, setCase, setDone, setModeHint, showTab } from './ui/shell';
+import { getCaseKind, initShell, setCase, setDone, setModeHint, showTab } from './ui/shell';
 import { buildVolumeFromSlices } from './core/dicom';
 import type { SeriesRefs } from './core/dicom';
 import { labelAt as aiLabelAt, type ModelGrid } from './ai/preprocess';
@@ -515,7 +518,7 @@ const hospitalTool = new HospitalTool({
   },
   planLog: () => [
     ...state.notes,
-    ...[fusionTool.summary(), implantTool.summary(), postopTool.summary(), compareTool.summary()].filter(Boolean),
+    ...[checklistTool.summary(), fusionTool.summary(), implantTool.summary(), postopTool.summary(), compareTool.summary()].filter(Boolean),
     ...state.history.filter((h) => !h.undone).map((h) => h.text),
   ],
   structVolume: (id) => structVolumeCm3(id),
@@ -728,8 +731,7 @@ function hideBoneLayers(hide: boolean) {
   }
   renderLayers();
 }
-const compareTool = new CompareTool({
-  metrics: (name) => {
+function currentMetrics(name: string) {
     const v = state.volume;
     if (!v || !state.labels) return null;
     const active = state.history.filter((h) => !h.undone);
@@ -745,12 +747,49 @@ const compareTool = new CompareTool({
     if (flapTool.simulated) extra.push({ label: 'Retalho local', value: 'simulado' });
     return planMetrics(name, active.map((h) => h.diff), active.map((h) => h.text), v.spacing[0] * v.spacing[1] * v.spacing[2], state.structs,
       new Map(state.structDefs.map((d) => [d.id, { name: d.name, critical: d.critical }])), extra);
-  },
+  }
+
+const compareTool = new CompareTool({
+  metrics: (name) => currentMetrics(name),
   snapshot: () => buildPlan(false),
   restore: (bytes) => openPlan(bytes),
   thumbnail: () => viewer.screenshot(),
   toast: (m, ok) => toast(m, ok),
 });
+let planSavedToFile = false, reportOpened = false;
+const checklistTool = new ChecklistTool(() => {
+  const m = state.volume && state.labels ? currentMetrics('atual') : null;
+  const recon: string[] = [];
+  if (fibulaTool.plan) recon.push(`fíbula (${fibulaTool.plan.lengths.length} segmento(s))`);
+  if (mirrorTool.result) recon.push('molde em espelho');
+  if (reconTool.reach) recon.push('retalho pediculado');
+  if (flapTool.simulated) recon.push('retalho local');
+  const kind = getCaseKind();
+  return {
+    exam: kind,
+    segmented: !!state.labels,
+    steps: state.history.filter((h) => !h.undone).length,
+    criticalDefined: state.structDefs.filter((d) => d.critical).map((d) => d.name),
+    criticalHit: (m?.structsHit ?? []).filter((h) => h.critical).map((h) => ({ name: h.name, cm3: h.cm3 })),
+    tumor: state.structDefs.some((d) => /tumor/i.test(d.name)),
+    marginMm: oncologyTool.marginUsedMm,
+    boneRemovedCm3: m ? m.removed.bone : 0,
+    reconstruction: recon,
+    implants: { total: implantTool.implants.length, warn: implantTool.implants.filter((i) => i.check && i.check.status !== 'ok').length },
+    airwayAnalysed: !!airwayTool.report,
+    savedToFile: planSavedToFile,
+    reportOpened,
+  };
+});
+let checklistTimer: ReturnType<typeof setTimeout> | null = null;
+function refreshChecklist() {
+  if (checklistTimer) clearTimeout(checklistTimer);
+  checklistTimer = setTimeout(() => {
+    checklistTimer = null;
+    checklistTool.refresh();
+  }, 250);
+}
+const palette = new CommandPalette((m) => toast(m));
 const voice = new VoiceControl({
   targets: () => [...state.defs.map((d) => d.name), ...state.structDefs.map((d) => d.name)],
   toast: (m, ok) => toast(m, ok),
@@ -920,6 +959,8 @@ async function setVolume(vol: Volume, structs?: Uint8Array, nonDicom = false) {
   mandibleTool.clear();
   mirrorTool.clear();
   implantTool.clear();
+  checklistTool.manual = {};
+  planSavedToFile = reportOpened = false;
   panoTool.clear();
   postopTool.clear();
   state.params = pendingParams ?? defaultSegParams(vol);
@@ -1339,6 +1380,7 @@ async function buildPlan(includeImage: boolean): Promise<Uint8Array> {
       fibula: fibulaTool.points.length ? { points: fibulaTool.points, planned: !!fibulaTool.plan } : null,
       mandible: mandibleTool.serialize(),
       implants: implantTool.serialize(),
+      checklist: checklistTool.serialize(),
       archPoints: panoTool.points,
       airwayOutcome: airwayTool.outcome(),
       airwayAnalysed: !!airwayTool.report,
@@ -1373,6 +1415,8 @@ async function savePlan() {
     a.click();
     setTimeout(() => URL.revokeObjectURL(a.href), 3000);
     toast(`Plano guardado (${fmt(buf.byteLength / 1e6, 1)} MB${includeImage ? ', com imagem' : ''}).`, true);
+    planSavedToFile = true;
+    refreshChecklist();
   } catch (e) {
     toast(`Erro ao guardar: ${(e as Error).message}`);
   } finally {
@@ -1448,6 +1492,7 @@ async function openPlan(file: File | Uint8Array, recovered = false) {
     }
     if (meta.mandible) await mandibleTool.restore(meta.mandible);
     implantTool.restore(meta.implants);
+    checklistTool.restore(meta.checklist);
     panoTool.points = meta.archPoints ?? [];
     if (meta.refs && !state.refs) state.refs = meta.refs;
     state.landmarks = meta.landmarks ?? [];
@@ -2021,6 +2066,7 @@ function resetAll() {
 
 function renderLog() {
   scheduleAutosave();
+  refreshChecklist();
   setDone({
     exame: !!state.labels,
     anatomia: state.structDefs.length > 0,
@@ -2378,6 +2424,15 @@ vp.addEventListener('drop', async (e) => {
 
 $('orient').textContent = 'Frente: esq. do doente à dta. do ecrã · S ↑';
 initShell();
+initTheme((t) => viewer.setBackground(t === 'light' ? 0xd5dde6 : 0x14181f));
+$('hp-report').addEventListener('click', () => {
+  reportOpened = true;
+  refreshChecklist();
+});
+$('tb-check').onclick = () => {
+  checklistTool.refresh();
+  showTab('bloco');
+};
 initI18n();
 
 // ---------------------------------------------------------------- desempenho do aparelho
@@ -2445,7 +2500,7 @@ renderLog();
 setMode('navigate');
 
 // API mínima para testes automáticos
-(window as any).surgiplan = { aiTool, state, viewer, loadPhantom, applyTool, setMode, undo, raymarch, editCtx, slicePick, flapTool, fibulaTool, oncologyTool, addStructure, reconTool, orTool, fusionTool, mirrorTool, implantTool, panoTool, postopTool, compareTool, voice, mandibleTool, buildPlan };
+(window as any).surgiplan = { aiTool, state, viewer, loadPhantom, applyTool, setMode, undo, raymarch, editCtx, slicePick, flapTool, fibulaTool, oncologyTool, addStructure, reconTool, orTool, fusionTool, mirrorTool, implantTool, panoTool, postopTool, compareTool, voice, mandibleTool, buildPlan, openPlan, checklistTool, palette };
 
 // arranque automático com o fantoma (?demo)
 if (new URLSearchParams(location.search).has('demo')) loadPhantom().catch((e) => toast(e.message));

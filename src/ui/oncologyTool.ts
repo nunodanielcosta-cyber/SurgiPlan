@@ -34,6 +34,8 @@ const LEVEL_COLORS: Record<string, string> = {
 export class OncologyTool {
   private brushTarget = 0;
   private remeshTimer = 0;
+  /** margem (mm) usada na última margem/ressecção (lista de verificação) */
+  marginUsedMm: number | null = null;
 
   constructor(private d: OncologyDeps) {
     $('on-brush').addEventListener('click', () => this.startBrush());
@@ -125,6 +127,7 @@ export class OncologyTool {
     const ctx = this.d.ctx(), st = this.d.structs(), t = this.tumorIds();
     if (!ctx || !st || !t) return;
     const mm = Number(($('on-margin') as HTMLInputElement).value) || 10;
+    this.marginUsedMm = mm;
     this.d.busy(true, 'A calcular a margem…');
     try {
       const { mask } = marginMask(ctx, st, t, mm);
@@ -142,6 +145,7 @@ export class OncologyTool {
     const ctx = this.d.ctx(), st = this.d.structs(), t = this.tumorIds();
     if (!ctx || !st || !t) return;
     const mm = Number(($('on-margin') as HTMLInputElement).value) || 10;
+    this.marginUsedMm = mm;
     this.d.busy(true, 'A ressecar tumor + margem…');
     try {
       const { mask } = marginMask(ctx, st, t, mm);
