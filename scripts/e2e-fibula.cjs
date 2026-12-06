@@ -46,9 +46,9 @@ const out = process.argv[2];
   console.log('report:', (await page.textContent('#fb-report')).replace(/\s+/g, ' ').slice(0, 400));
   await page.evaluate(() => { const s = window.surgiplan.state, v = window.surgiplan.viewer; for (const i of [0,1,2,4]) { s.defs[i].visible = false; v.updateLabel(s.defs[i]); } for (const d of s.structDefs) { d.visible = false; v.updateLabel({ id: 1000 + d.id, key: 'struct', color: d.color, opacity: 1, visible: false, paletteCode: 100 + d.id }); } s.defs[5].opacity = 0.35; v.updateLabel(s.defs[5]); });
   await page.click('#view-buttons button[data-view="oblíqua"]'); await page.waitForTimeout(500);
-  await page.screenshot({ path: out + '/fb-01.png' });
+  await page.screenshot({ path: out + '/fb-01.png', timeout: 120000 });
   await page.click('#view-buttons button[data-view="superior"]'); await page.waitForTimeout(500);
-  await page.screenshot({ path: out + '/fb-02-sup.png' });
+  await page.screenshot({ path: out + '/fb-02-sup.png', timeout: 120000 });
   // 4) STL
   const [d1] = await Promise.all([page.waitForEvent('download'), page.click('#fb-stl-segs')]);
   await d1.saveAs(out + '/fibula-segs.stl');

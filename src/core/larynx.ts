@@ -66,9 +66,9 @@ export interface LarynxFrame {
   notes: string[];
 }
 
-const findIds = (names: Names, re: RegExp) => new Set([...names].filter(([, n]) => re.test(n)).map(([id]) => id));
+export const findIds = (names: Names, re: RegExp) => new Set([...names].filter(([, n]) => re.test(n)).map(([id]) => id));
 
-function voxPos(g: Grid, id: number): Vec3 {
+export function voxPos(g: Grid, id: number): Vec3 {
   const [nx, ny] = g.dims;
   const i = id % nx, j = Math.floor(id / nx) % ny, k = Math.floor(id / (nx * ny));
   return [g.origin[0] + i * g.spacing[0], g.origin[1] + j * g.spacing[1], g.origin[2] + k * g.spacing[2]];
@@ -286,7 +286,12 @@ export interface TumorExtent {
   voxels: number;
   volumeCm3: number;
   maxDiameterMm: number;
-  bySubsite: { subsite: Subsite; pct: number }[];
+  /** endo: envolvimento visto só na endoscopia (pct 0) */
+  bySubsite: { subsite: Subsite; pct: number; endo?: boolean }[];
+  /** subsítios supraglóticos finos vistos na endoscopia (epiglote, pregas ariepiglóticas, aritenoide, bandas) */
+  supraSubsites?: string[];
+  /** cordas vocais envolvidas na endoscopia */
+  cords?: ('direita' | 'esquerda')[];
   /** local primário (laringe: supraglote/glote/subglote; hipofaringe) */
   site: 'supraglote' | 'glote' | 'subglote' | 'hipofaringe';
   zMin: number;
@@ -476,14 +481,14 @@ export interface TStage {
   caveats: string[];
 }
 
-const CONTACT = 1.5;
+export const CONTACT = 1.5;
 
 export function stageT(e: TumorExtent, c: ClinicalInput): TStage {
-  const cav: string[] = ['Extensão mucosa superficial: confirmar por endoscopia.'];
+  const cav: string[] = e.supraSubsites || e.cords ? [] : ['Extensão mucosa superficial: confirmar por endoscopia (mapa endoscópico).'];
   const f1 = (x: number) => x.toLocaleString('pt-PT', { maximumFractionDigits: 1 });
-  const lar = e.bySubsite.filter((s) => LARYNX_SUBSITES.includes(s.subsite) && s.pct >= 3).map((s) => s.subsite);
-  const hyp = e.bySubsite.filter((s) => HYPO_SUBSITES.includes(s.subsite) && s.pct >= 3).map((s) => s.subsite);
-  const outside = e.bySubsite.filter((s) => !LARYNX_SUBSITES.includes(s.subsite) && !HYPO_SUBSITES.includes(s.subsite) && s.pct >= 3).map((s) => s.subsite);
+  const lar = e.bySubsite.filter((s) => LARYNX_SUBSITES.includes(s.subsite) && (s.pct >= 3 || !!s.endo)).map((s) => s.subsite);
+  const hyp = e.bySubsite.filter((s) => HYPO_SUBSITES.includes(s.subsite) && (s.pct >= 3 || !!s.endo)).map((s) => s.subsite);
+  const outside = e.bySubsite.filter((s) => !LARYNX_SUBSITES.includes(s.subsite) && !HYPO_SUBSITES.includes(s.subsite) && (s.pct >= 3 || !!s.endo)).map((s) => s.subsite);
   const t4bReasons: string[] = [];
   if (e.prevertebralMm < 2) t4bReasons.push(`tumor a ${f1(e.prevertebralMm)} mm da coluna (possível invasão do espaço pré-vertebral)`);
   for (const k of e.carotids) if (k.pct >= 75) t4bReasons.push(`${k.name}: ${f1(k.pct)} % da circunferência em contacto (> 270°)`);
@@ -527,10 +532,13 @@ export function stageT(e: TumorExtent, c: ClinicalInput): TStage {
   if (e.site === 'glote') {
     const ext = lar.filter((s) => s !== 'glote');
     if (ext.length || c.mobility === 'reduzida') return { t: 'T2', site: e.site, reasons: [...ext.map((s) => `extensão à ${s}`), c.mobility === 'reduzida' ? 'mobilidade reduzida' : ''].filter(Boolean), caveats: cav };
-    return { t: e.crossesMidline || e.anteriorCommissure ? 'T1b' : 'T1a', site: e.site, reasons: [e.crossesMidline || e.anteriorCommissure ? 'ambas as cordas / comissura anterior' : 'limitado a uma corda vocal'], caveats: cav };
+    const both = e.cords ? e.cords.length === 2 : e.crossesMidline || e.anteriorCommissure;
+    return { t: both ? 'T1b' : 'T1a', site: e.site, reasons: [both ? 'ambas as cordas vocais' + (e.cords ? ' (endoscopia)' : ' / comissura anterior') : 'limitado a uma corda vocal'], caveats: cav };
   }
   if (e.site === 'supraglote') {
     if (lar.length > 1 || hyp.length || outside.length) return { t: 'T2', site: e.site, reasons: [`mais de um subsítio ou região adjacente (${[...lar, ...hyp, ...outside].join(', ')})`], caveats: cav };
+    if (e.supraSubsites && e.supraSubsites.length > 1) return { t: 'T2', site: e.site, reasons: [`mais de um subsítio supraglótico na endoscopia (${e.supraSubsites.join(', ')})`], caveats: cav };
+    if (e.supraSubsites) return { t: 'T1', site: e.site, reasons: [`um subsítio supraglótico (${e.supraSubsites.join(', ') || 'endoscopia'})`], caveats: cav };
     cav.push('T1 vs T2 na supraglote depende dos subsítios mucosos (epiglote, pregas ariepiglóticas, bandas ventriculares) — confirmar por endoscopia.');
     return { t: 'T1', site: e.site, reasons: ['limitado à supraglote'], caveats: cav };
   }
@@ -583,7 +591,7 @@ export function cordectomyType(e: TumorExtent): string {
 export function resectionOptions(e: TumorExtent, c: ClinicalInput, exposure?: ExposureResult | null): ResectionOption[] {
   const f1 = (x: number) => x.toLocaleString('pt-PT', { maximumFractionDigits: 1 });
   const out: ResectionOption[] = [];
-  const has = (s: Subsite) => e.bySubsite.some((b) => b.subsite === s && b.pct >= 3);
+  const has = (s: Subsite) => e.bySubsite.some((b) => b.subsite === s && (b.pct >= 3 || !!b.endo));
   const hypo = HYPO_SUBSITES.some(has);
   const cart = e.thyroidCartMm <= CONTACT || e.cricoidMm <= CONTACT;
   const extra = e.extralaryngealMm3 > 50;
@@ -862,7 +870,7 @@ export function extensionAdvice(e: TumorExtent, f: LarynxFrame, t: TStage): Exte
   const rings = below > 0 ? Math.ceil(below / 4) : 0;
   if (rings) lines.push(`≈ ${rings} anel(éis) traqueal(ais) envolvidos: incluir na peça e baixar o traqueostoma.`);
   let thyroidectomy: string | null = null;
-  const hypoApex = e.bySubsite.some((s) => (s.subsite === 'região retrocricoide' || s.subsite.startsWith('seio piriforme')) && s.pct >= 3) && e.zMin < f.cricoidTopAntZ + 5;
+  const hypoApex = e.bySubsite.some((s) => (s.subsite === 'região retrocricoide' || s.subsite.startsWith('seio piriforme')) && (s.pct >= 3 || !!s.endo)) && e.zMin < f.cricoidTopAntZ + 5;
   if (e.subglotticExtMm >= 10 || e.site === 'subglote' || hypoApex || e.thyroidGlandMm <= 1.5 || /T4a/.test(t.t))
     thyroidectomy = `Hemitiroidectomia/istmectomia ${e.side === 'bilateral' ? 'ou tiroidectomia total' : `do lado ${e.side}`} em bloco (${[e.subglotticExtMm >= 10 ? 'extensão subglótica ≥ 10 mm' : '', e.site === 'subglote' ? 'subglote' : '', hypoApex ? 'ápex piriforme/retrocricoide' : '', e.thyroidGlandMm <= 1.5 ? 'contacto com a tiroide' : '', /T4a/.test(t.t) ? 'T4a' : ''].filter(Boolean).join(', ')}).`;
   let neckLevels: string;

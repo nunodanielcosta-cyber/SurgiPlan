@@ -226,6 +226,16 @@ Cartões **Oncologia › Laringe e hipofaringe** e **Reconstrução › Faringe 
 - **Traqueostoma e prótese fonatória** — nível e diâmetros da traqueia, profundidade pele–traqueia, espessura da parede traqueoesofágica (pelo ar do esófago ou pelo seu centro) e tamanho de prótese sugerido para punção primária.
 - **Exposição transoral e endoscopia virtual** — linha de vista incisivos → comissura anterior em 3D com classificação (favorável/intermédia/difícil, usando também as distâncias tiro/hiomentonianas do relatório de via aérea) e percurso endoscópico da orofaringe à traqueia (deslizador, ▶, Esc para sair).
 
+- **Cartilagens automáticas** — deteta a tiroide (escudo anterior), a cricoide (anel completo) e o hioide à volta do lúmen, mesmo pouco ossificadas; compara a densidade da cartilagem junto ao tumor com o lado oposto (esclerose ou lise/erosão, sinal indireto assinalado como incerto).
+- **RM registada** (Exame › Fusão) — em T1, percentagem de gordura preservada nos espaços pré-epiglótico e paraglóticos; em T2, sinal da cartilagem junto ao tumor comparado com o tumor (critérios de Becker: semelhante = invasão provável; mais alto = inflamação).
+- **Mapa endoscópico** — esquema clicável em vista de laringoscopia (epiglote supra/infra-hioide, pregas ariepiglóticas, aritenoides, bandas, cordas, comissuras, subglote, seios piriformes, parede posterior, retrocricoide, valécula, base da língua); junta-se à TAC no T (subsítios supraglóticos, T1a/T1b).
+- **Cirurgia transoral (TLM/TORS)** — margem profunda até à tiroide, extensão subglótica, distância das carótidas ao lúmen faríngeo (medialização), pedículo laríngeo superior estimado, laringoscópio e posição sugeridos.
+- **Parciais passo a passo** — supraglótica, CHEP, CHP e hemilaringectomia: passos, planos de corte em 3D e distância/tensão da pexia.
+- **Retalho para o defeito** — largura e comprimento da ilha (neofaringe ≈ 9 cm de circunferência), molde 1:1 em SVG para imprimir, vasos recetores mais próximos.
+- **Radioterapia** — dose do RTDOSE na faringe e na pele do estoma → risco de fístula e reforço com peitoral/tecido não irradiado.
+- **Registo de desfechos** (Bloco & doente) — pT, margens, fístula, estenose, prótese real, voz, FOIS; concordância com as sugestões e exportação CSV (só no navegador, sem identificação).
+- **Relatório para a reunião multidisciplinar** — uma página com o esquema dos subsítios, T, opções e critérios, reconstrução, peça em 3D e imagens da endoscopia virtual.
+
 São estimativas geométricas para apoio à decisão: confirmar sempre com endoscopia, palpação/mobilidade e RM.
 
 ### Reconstrução

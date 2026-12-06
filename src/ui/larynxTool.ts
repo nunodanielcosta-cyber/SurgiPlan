@@ -1,9 +1,14 @@
 import {
   applyResection, centerPathInAir, endoscopePath, exposure, extensionAdvice, larynxFrame, lumenMask, pharynxDefect, resectionMargin, resectionMask, resectionOptions,
-  RESECTIONS, stageT, stomaPlan, tumorExtent, tumorIdsFrom,
+  RESECTIONS, sliceAt as sliceAtZ, stageT, stomaPlan, tumorExtent, tumorIdsFrom, voxPos as voxPosOf,
   type ClinicalInput, type ExposureResult, type ExtensionAdvice, type LarynxFrame, type LarynxInput, type Mobility, type PharynxDefect,
   type ResectionKey, type ResectionOption, type StomaResult, type TStage, type TumorExtent,
 } from '../core/larynx';
+import {
+  applyEndoscopy, autoCartilage, cartilageSigns, doseRisk, ENDO_REGIONS, flapDesign, flapTemplateSVG, mriAssessment, partialPlan, recipientVessels, registryCSV, registryStats,
+  transoralPlan, RECORD_FIELDS, type CartilageSign, type DoseRisk, type EndoMap, type FlapDesign, type LarynxRecord, type MriSequence, type PartialPlan, type TransoralPlan,
+} from '../core/larynxPlus';
+import { endoMapSVG } from './larynxMap';
 import { meshLabel } from '../core/meshing';
 import { mergeMeshes, segmentMesh } from '../core/fibula';
 import type { Diff } from '../core/edits';
@@ -25,7 +30,15 @@ export interface LarynxDeps {
   log: (html: string) => void;
   busy: (on: boolean, msg?: string) => void;
   goTo: (p: Vec3) => void;
+  /** cria uma estrutura com estes voxels (cartilagens automáticas) */
+  addStructure: (name: string, voxels: Iterable<number>, o?: { color?: string; source?: string }) => Promise<number | null>;
+  /** dose (Gy) num ponto, se houver RTDOSE */
+  doseAt: (p: Vec3) => number | null;
+  /** 2.ª série registada na grelha da TAC (RM) */
+  secondary: () => { data: Float32Array; modality: string; label: string } | null;
+  patientName: () => string;
 }
+const REG_KEY = 'surgiplan-registo-laringe-v1';
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
 const esc = (s: string) => s.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]!);
@@ -40,6 +53,7 @@ export interface LarynxState {
   clinical: ClinicalInput;
   side: string;
   resection: ResectionKey | '';
+  endo?: EndoMap;
 }
 
 /**
@@ -61,6 +75,16 @@ export class LarynxTool {
   private maskKey: string = '';
   private path: Vec3[] = [];
   private endoTimer = 0;
+  /** extensão só da TAC (antes de juntar a endoscopia) */
+  private ctExtent: TumorExtent | null = null;
+  endoMap: EndoMap = {};
+  signs: CartilageSign[] = [];
+  mri: { seq: MriSequence; findings: ReturnType<typeof mriAssessment> } | null = null;
+  tlm: TransoralPlan | null = null;
+  partial: PartialPlan | null = null;
+  flap: FlapDesign | null = null;
+  dose: DoseRisk | null = null;
+  vessels: { name: string; mm: number }[] = [];
 
   constructor(private d: LarynxDeps) {
     $('lx-run').onclick = () => this.run();
@@ -78,6 +102,35 @@ export class LarynxTool {
     $('lx-endo-pos').oninput = () => this.placeEndo();
     $('lx-endo-play').onclick = () => this.togglePlay();
     $('lx-recon-run').onclick = () => this.reconstruction();
+    $('lx-auto').onclick = () => void this.autoCart();
+    $('lx-mri').onclick = () => this.runMri();
+    $('lx-tlm').onclick = () => this.runTlm();
+    $('lx-steps').onclick = () => this.runPartial();
+    $('lx-flap-svg').onclick = () => this.downloadTemplate();
+    $('lx-mdt').onclick = () => void this.mdtReport();
+    $('lx-reg-save').onclick = () => this.saveRecord();
+    $('lx-reg-csv').onclick = () => this.exportCsv();
+    $('lx-endo-clear').onclick = () => {
+      this.endoMap = {};
+      this.mapChanged();
+    };
+    const toggle = (t: Element | null) => {
+      const g = (t as HTMLElement | null)?.closest<SVGGElement>('[data-r]');
+      if (!g) return;
+      const id = g.dataset.r!;
+      this.endoMap[id] = !this.endoMap[id];
+      if (!this.endoMap[id]) delete this.endoMap[id];
+      this.mapChanged();
+    };
+    $('lx-map').addEventListener('click', (e) => toggle(e.target as Element));
+    $('lx-map').addEventListener('keydown', (e) => {
+      if ((e as KeyboardEvent).key === 'Enter' || (e as KeyboardEvent).key === ' ') {
+        e.preventDefault();
+        toggle(e.target as Element);
+      }
+    });
+    this.renderMap();
+    this.renderRegistry();
     window.addEventListener('keydown', (e) => {
       if (e.key === 'Escape' && this.d.viewer.endoscopeActive) this.stopEndo();
     });
@@ -121,7 +174,9 @@ export class LarynxTool {
       }
       this.path = endoscopePath(this.frame);
       const ids = tumorIdsFrom(inp.names);
-      this.extent = tumorExtent(inp, this.frame, ids);
+      this.ctExtent = tumorExtent(inp, this.frame, ids);
+      this.signs = inp.structs ? cartilageSigns(inp.vol, inp.structs, inp.names, ids, inp.midX) : [];
+      this.renderMap();
       this.evaluate();
       const t = this.stage;
       this.d.log(
@@ -136,6 +191,7 @@ export class LarynxTool {
 
   /** recalcula o que depende dos dados clínicos */
   private evaluate() {
+    this.extent = applyEndoscopy(this.ctExtent, this.endoMap);
     const f = this.frame!, e = this.extent, c = this.clinical();
     this.stage = e ? stageT(e, c) : null;
     this.ext = e && this.stage ? extensionAdvice(e, f, this.stage) : null;
@@ -154,17 +210,21 @@ export class LarynxTool {
       row('Cricoide (bordo inferior)', `z ${fmt(f.cricoidBottomZ)} mm`) +
       (f.sternalNotchZ !== undefined ? row('Fúrcula esternal', `z ${fmt(f.sternalNotchZ)} mm`) : '') +
       `</table>`;
+    if (this.signs.length)
+      h += `<p class="ck-h">Cartilagem junto ao tumor (TAC)</p><table class="tbl">${this.signs
+        .map((g) => row(esc(g.cartilage), g.sign === 'sem alteração' ? `sem assimetria (${fmt(g.nearHU)} vs ${fmt(g.mirrorHU)} HU)` : unc(`<b>${g.sign}</b> (${fmt(g.nearHU)} vs ${fmt(g.mirrorHU)} HU do lado oposto)`, 'Sinal indireto e pouco específico: a ossificação da cartilagem é muitas vezes assimétrica. Confirmar na RM (T2).')))
+        .join('')}</table>`;
     if (!e || !t) {
       h += `<p class="muted small">Sem tumor marcado: use o pincel do cartão «Tumor e oncologia» (estrutura com «Tumor» no nome).</p>`;
       $('lx-report').innerHTML = h;
       this.renderResection();
       return;
     }
-    h += `<div class="lx-t"><b>${esc(t.t)}</b><span>${esc(t.site)} · sugerido</span></div>`;
+    h += `<div class="lx-t"><b>${esc(t.t)}</b><span>${esc(t.site)} · sugerido${Object.keys(this.endoMap).length ? ' (TAC + endoscopia)' : e.voxels ? ' (TAC)' : ' (endoscopia)'}</span></div>`;
     h += `<ul class="small lx-why">${t.reasons.map((r) => `<li>${esc(r)}</li>`).join('')}</ul>`;
     h += t.caveats.map((c) => `<div class="alert warn small">? ${esc(c)}</div>`).join('');
     h += `<p class="ck-h">Subsítios</p><div class="lx-bars">${e.bySubsite
-      .map((s) => `<div><span>${esc(s.subsite)}</span><i style="--w:${Math.max(2, s.pct)}%"></i><b>${fmt(s.pct)} %</b></div>`)
+      .map((s) => `<div><span>${esc(s.subsite)}</span><i style="--w:${s.endo ? 100 : Math.max(2, s.pct)}%" class="${s.endo ? 'endo' : ''}"></i><b>${s.endo ? 'endo' : fmt(s.pct) + ' %'}</b></div>`)
       .join('')}</div>`;
     const cartWhy = 'A TAC não distingue com segurança contacto de invasão da cartilagem (sobretudo não ossificada); a RM ajuda.';
     const spaceWhy = 'Espaços pré-epiglótico/paraglótico estimados pela geometria: a gordura destes espaços vê-se melhor na RM.';
@@ -314,6 +374,31 @@ export class LarynxTool {
       row('Prótese sugerida (punção primária)', s.prosthesisMm ? `<b>${fmt(s.prosthesisMm, 1)} mm</b>` : '—') +
       `</table><p class="muted small">Medida: ${esc(s.teMethod)}. Na punção primária escolhe-se o tamanho acima (edema); medir de novo com o medidor no bloco.</p>` +
       s.notes.map((n) => `<div class="alert warn small">⚠ ${esc(n)}</div>`).join('');
+    // retalho, vasos recetores e dose
+    const prior = this.clinical().priorRT;
+    this.flap = flapDesign(p, prior);
+    const g = inp.vol;
+    let cx = 0, cy = 0, cz = 0, n = 0;
+    for (let i = 0; i < m.length; i++)
+      if (m[i]) {
+        const pp = voxPosOf(g, i);
+        cx += pp[0];
+        cy += pp[1];
+        cz += pp[2];
+        n++;
+      }
+    this.vessels = inp.structs && n ? recipientVessels(inp.structs, inp.names, g, [cx / n, cy / n, cz / n]).slice(0, 4) : [];
+    const skin: Vec3 = [this.frame.midX, sliceAtZ(this.frame, s.z).yAnt - s.skinToTracheaMm, s.z];
+    this.dose = doseRisk(this.frame, this.d.doseAt, Number.isFinite(s.skinToTracheaMm) ? skin : null, prior);
+    const fd = this.flap, dr = this.dose;
+    $('lx-recon').innerHTML +=
+      `<p class="ck-h">Retalho para o defeito</p><table class="tbl">` +
+      row('Tipo', `<b>${fd.kind}</b> · ${esc(fd.flap)}`) +
+      (fd.widthMm ? row('Ilha cutânea', `<b>${fmt(fd.widthMm)} × ${fmt(fd.lengthMm)} mm</b> (largura × comprimento)`) : '') +
+      (this.vessels.length ? row('Vasos recetores mais próximos', this.vessels.map((v) => `${esc(v.name)} ${fmt(v.mm)} mm`).join('<br/>')) : '') +
+      `</table>${fd.notes.map((x) => `<p class="small muted">${esc(x)}</p>`).join('')}` +
+      `<p class="ck-h">Radioterapia e risco de fístula</p><div class="alert ${dr.risk === 'baixo' ? 'ok' : 'warn'} small">Risco <b>${dr.risk}</b></div><ul class="small">${dr.lines.map((l) => `<li>${esc(l)}</li>`).join('')}</ul>`;
+    ($('lx-flap-svg') as HTMLButtonElement).disabled = !fd.widthMm;
     this.d.log(`Defeito faríngeo: ${fmt(p.remainingMm)} mm de mucosa${p.circumferential ? ' (circunferencial)' : ''} · ${esc(p.recommendation)} · prótese ${fmt(s.prosthesisMm, 1)} mm`);
   }
 
@@ -418,6 +503,265 @@ export class LarynxTool {
     $('lx-endo').textContent = 'Endoscopia virtual';
   }
 
+  // ---------------------------------------------------------------- cartilagens automáticas
+  async autoCart() {
+    const inp = this.input();
+    if (!inp) return this.d.toast('Carregue e segmente primeiro a TAC.');
+    this.d.busy(true, 'A procurar as cartilagens da laringe…');
+    try {
+      const a = autoCartilage(inp.vol, inp.labels, inp.midX);
+      const have = [...inp.names.values()];
+      const made: string[] = [];
+      const add = async (name: string, re: RegExp, idx: number[], color: string) => {
+        if (!idx.length) return;
+        if (have.some((n) => re.test(n))) return;
+        if ((await this.d.addStructure(name, idx, { color, source: 'auto-laringe' })) !== null) made.push(name);
+      };
+      await add('Cartilagem tiroide', /cartilagem tiroide/i, a.thyroid, '#93c5fd');
+      await add('Cartilagem cricoide', /cricoide/i, a.cricoid, '#60a5fa');
+      await add('Osso hioide', /hioide/i, a.hyoid, '#e2e8f0');
+      const msg = made.length ? `Marcadas: ${made.join(', ')}.` : 'As cartilagens já estavam marcadas (ou não foram encontradas).';
+      $('lx-auto-info').innerHTML = `<p class="small">${esc(msg)}${a.notes.length ? ' ' + a.notes.map(esc).join(' ') : ''} <span class="muted">Reveja nas vistas 2D: a cartilagem não ossificada tem densidade próxima do músculo.</span></p>`;
+      this.d.log(`Cartilagens da laringe (automático): ${made.join(', ') || 'nenhuma nova'}`);
+      this.d.toast(msg, !!made.length);
+    } finally {
+      this.d.busy(false);
+    }
+    this.run();
+  }
+
+  // ---------------------------------------------------------------- RM
+  runMri() {
+    if (!this.frame) this.run();
+    if (!this.frame) return;
+    const sec = this.d.secondary();
+    if (!sec) {
+      $('lx-mri-report').innerHTML = '<div class="alert warn small">Importe e registe a RM em Exame › Fusão de imagem (2.ª série) e volte aqui.</div>';
+      return;
+    }
+    const inp = this.input()!;
+    const seq = ($('lx-mri-seq') as HTMLSelectElement).value as MriSequence;
+    const findings = mriAssessment(sec.data, inp.vol, inp.labels, inp.structs, inp.names, this.frame, seq);
+    this.mri = { seq, findings };
+    $('lx-mri-report').innerHTML =
+      `<p class="small muted">${esc(sec.label)} · leitura ${seq}${sec.modality !== 'MR' ? ' — <b>atenção: a 2.ª série não é RM</b>' : ''}</p><table class="tbl">${findings
+        .map((x) => `<tr><td>${esc(x.region)}</td><td class="${x.level === 'warn' ? 'warnc' : ''}">${esc(x.value)}<br/><span class="muted">${esc(x.note)}</span></td></tr>`)
+        .join('')}</table><p class="muted small">Depende do registo TAC–RM (confirme o alinhamento nas vistas 2D) e da sequência escolhida.</p>`;
+    this.d.log(`RM (${seq}): ${findings.map((x) => `${esc(x.region)} ${esc(x.value)}`).join(' · ')}`);
+  }
+
+  // ---------------------------------------------------------------- mapa endoscópico
+  private renderMap() {
+    const ct = new Set((this.ctExtent?.bySubsite ?? []).filter((s) => s.pct >= 3).map((s) => s.subsite as string));
+    $('lx-map').innerHTML = endoMapSVG(this.endoMap, ct, true, this.ctExtent?.side);
+    const on = ENDO_REGIONS.filter((r) => this.endoMap[r.id]).map((r) => r.label);
+    $('lx-map-info').textContent = on.length ? `Endoscopia: ${on.join(', ')}` : 'Toque nas regiões envolvidas na endoscopia (roxo). A âmbar: subsítios que a TAC sugere.';
+  }
+
+  private mapChanged() {
+    this.renderMap();
+    if (this.frame) {
+      this.evaluate();
+    } else if (Object.keys(this.endoMap).length) this.d.toast('Analise a laringe para juntar a endoscopia ao estadiamento.');
+  }
+
+  // ---------------------------------------------------------------- TLM / TORS
+  runTlm() {
+    if (!this.frame) this.run();
+    if (!this.frame) return;
+    if (!this.expo) this.showExposure();
+    this.tlm = transoralPlan(this.input()!, this.frame, this.extent, this.expo);
+    const t = this.tlm;
+    $('lx-tlm-report').innerHTML =
+      `<table class="tbl"><tr><td>Abordagem</td><td><b>${esc(t.approach)}</b></td></tr><tr><td>Laringoscópio</td><td>${esc(t.scope)}</td></tr><tr><td>Posição</td><td>${esc(t.position)}</td></tr>` +
+      t.lines.map((l) => `<tr><td>${esc(l.label)}</td><td class="${l.level === 'warn' ? 'warnc' : ''}">${esc(l.value)}</td></tr>`).join('') +
+      `</table><p class="muted small">Pedículo laríngeo superior estimado na membrana tiro-hioideia (sem angio-TAC); confirme os vasos no exame com contraste.</p>`;
+  }
+
+  // ---------------------------------------------------------------- parciais passo a passo
+  runPartial() {
+    if (!this.frame) this.run();
+    if (!this.frame) return;
+    const key = this.selected();
+    this.partial = partialPlan(this.frame, key);
+    this.d.viewer.clearCustom(PRE + 'plano');
+    if (!this.partial) {
+      $('lx-steps-report').innerHTML = '<p class="small muted">Passo a passo disponível para as laringectomias supraglótica, supracricoides (CHEP/CHP) e hemilaringectomia.</p>';
+      return;
+    }
+    const pp = this.partial, f = this.frame;
+    pp.planes.forEach((pl, i) => {
+      const s = sliceAtZ(f, pl.z);
+      const c: Vec3 = [f.midX, s.cy, pl.z];
+      const r = s.wOuter + 8;
+      this.d.viewer.setCustomMesh(`${PRE}plano-${i}`, segmentMesh([c[0], c[1], c[2] - 0.4], [c[0], c[1], c[2] + 0.4], [0, 0, 1], [0, 0, 1], r, 40), pl.color, 0.45, true);
+    });
+    if (pp.pexy) {
+      const [a, b] = pp.pexy;
+      const v: Vec3 = [b[0] - a[0], b[1] - a[1], b[2] - a[2]];
+      const L = Math.hypot(...v) || 1;
+      const n: Vec3 = [v[0] / L, v[1] / L, v[2] / L];
+      this.d.viewer.setCustomMesh(PRE + 'plano-pexia', segmentMesh(a, b, n, n, 1.4, 12), pp.tension === 'alta' ? '#ef4444' : pp.tension === 'moderada' ? '#f59e0b' : '#22c55e', 0.95, true);
+    }
+    this.d.viewer.setView('lateral-d');
+    $('lx-steps-report').innerHTML =
+      `<ol class="small lx-steps">${pp.steps.map((x) => `<li>${esc(x)}</li>`).join('')}</ol>` +
+      (pp.gapMm !== null
+        ? `<div class="alert ${pp.tension === 'baixa' ? 'ok' : 'warn'} small">${esc(pp.pexyName)}: aproximar <b>${fmt(pp.gapMm)} mm</b> (posição neutra) · tensão <b>${pp.tension}</b>${pp.tension !== 'baixa' ? ' — libertar os supra-hioideus, mobilizar a traqueia e fletir o pescoço no fim' : ''}.</div>`
+        : '') +
+      `<p class="muted small">Planos de corte em 3D: laranja = superior, vermelho = inferior; a linha mostra a pexia.</p>`;
+  }
+
+  downloadTemplate() {
+    if (!this.flap || !this.flap.widthMm) return;
+    const svg = flapTemplateSVG(this.flap, this.flap.flap.split('·')[0].trim());
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(new Blob([svg], { type: 'image/svg+xml' }));
+    a.download = 'molde-ilha-retalho.svg';
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 2000);
+    this.d.toast('Molde 1:1 descarregado (imprimir a 100 %, sem ajustar à página).', true);
+  }
+
+  // ---------------------------------------------------------------- registo de desfechos
+  private records(): LarynxRecord[] {
+    try {
+      return JSON.parse(localStorage.getItem(REG_KEY) || '[]');
+    } catch {
+      return [];
+    }
+  }
+
+  private saveRecord() {
+    const v = (id: string) => ($(id) as HTMLInputElement | HTMLSelectElement).value.trim();
+    const num = (id: string) => (v(id) === '' ? null : Number(v(id).replace(',', '.')));
+    const key = (($('lx-res') as HTMLSelectElement).value as ResectionKey) || '';
+    const r: LarynxRecord = {
+      date: new Date().toISOString().slice(0, 10),
+      tSuggested: this.stage?.t ?? '',
+      technique: RESECTIONS.find((x) => x.key === key)?.name ?? '',
+      marginPlannedMm: this.margin ? Math.round(this.margin.marginMm * 10) / 10 : null,
+      prosthesisSuggested: this.stoma?.prosthesisMm ?? null,
+      reconstruction: this.flap ? `${this.flap.kind} ${this.flap.widthMm ? `${Math.round(this.flap.widthMm)}×${Math.round(this.flap.lengthMm)} mm` : ''}`.trim() : '',
+      pT: v('lx-r-pt'),
+      margins: v('lx-r-margins'),
+      fistula: v('lx-r-fistula'),
+      stomaStenosis: v('lx-r-stenosis'),
+      prosthesisActual: num('lx-r-prosth'),
+      voice: v('lx-r-voice'),
+      fois: num('lx-r-fois'),
+    };
+    if (!r.pT && !r.margins && !r.fistula && r.prosthesisActual === null) return this.d.toast('Preencha pelo menos um desfecho.');
+    const all = this.records();
+    all.push(r);
+    try {
+      localStorage.setItem(REG_KEY, JSON.stringify(all));
+    } catch {
+      return this.d.toast('Não foi possível guardar neste navegador.');
+    }
+    this.renderRegistry();
+    this.d.toast('Desfecho guardado no registo local (só neste navegador; sem dados de identificação).', true);
+  }
+
+  private renderRegistry() {
+    const rs = this.records();
+    const st = registryStats(rs);
+    const pct = (x: number | null) => (x === null ? '—' : `${fmt(x)} %`);
+    $('lx-reg-stats').innerHTML = st.n
+      ? `<table class="tbl"><tr><td>Casos</td><td>${st.n}</td></tr><tr><td>T sugerido = pT</td><td>${pct(st.tAgree)}</td></tr><tr><td>Prótese: diferença média</td><td>${st.prosthesisDiff === null ? '—' : fmt(st.prosthesisDiff, 1) + ' mm'}</td></tr><tr><td>Fístula</td><td>${pct(st.fistulaPct)}</td></tr><tr><td>Margens não-R0 (≥ 5 mm)</td><td>${pct(st.closeMarginPct)}</td></tr></table>`
+      : '<p class="small muted">Ainda sem casos registados neste navegador.</p>';
+  }
+
+  private exportCsv() {
+    const rs = this.records();
+    if (!rs.length) return this.d.toast('O registo está vazio.');
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(new Blob(['﻿' + registryCSV(rs)], { type: 'text/csv' }));
+    a.download = 'registo-laringe.csv';
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 2000);
+    void RECORD_FIELDS;
+  }
+
+  // ---------------------------------------------------------------- relatório para a reunião (MDT)
+  async mdtReport() {
+    if (!this.frame) this.run();
+    if (!this.frame) return;
+    const v = this.d.viewer;
+    const shots: { src: string; cap: string }[] = [];
+    this.d.busy(true, 'A preparar o relatório da laringe…');
+    try {
+      // peça em 3D
+      const hadPreview = !!this.mask;
+      if (this.extent && this.extent.voxels) {
+        this.preview();
+        v.setView('lateral-d');
+        shots.push({ src: v.screenshot(), cap: `Peça: ${RESECTIONS.find((r) => r.key === this.selected())!.name}` });
+        if (!hadPreview) this.clearPreview();
+      }
+      // endoscopia virtual em 3 níveis
+      const wasEndo = v.endoscopeActive;
+      if (!wasEndo) this.startEndo();
+      if (v.endoscopeActive) {
+        const f = this.frame;
+        for (const [z, cap] of [
+          [f.zg + 14, 'Endoscopia virtual — supraglote'],
+          [f.zg + 4, 'Endoscopia virtual — glote'],
+          [f.zg - 8, 'Endoscopia virtual — subglote'],
+        ] as [number, string][]) {
+          let best = 0;
+          this.path.forEach((p, i) => {
+            if (Math.abs(p[2] - z) < Math.abs(this.path[best][2] - z)) best = i;
+          });
+          ($('lx-endo-pos') as HTMLInputElement).value = String(best);
+          this.placeEndo();
+          shots.push({ src: v.screenshot(), cap });
+        }
+        if (!wasEndo) this.stopEndo();
+      }
+    } finally {
+      this.d.busy(false);
+    }
+    const e = this.extent, t = this.stage;
+    const ct = new Set((this.ctExtent?.bySubsite ?? []).filter((s) => s.pct >= 3).map((s) => s.subsite as string));
+    const map = endoMapSVG(this.endoMap, ct, false, this.ctExtent?.side).replace('<svg ', '<svg width="260" height="260" style="color:#333" ');
+    const row = (k: string, val: string) => `<tr><td>${k}</td><td>${val}</td></tr>`;
+    const opts = this.options
+      .map((o) => `<tr><td>${esc(o.name)}</td><td class="${o.verdict === 'possível' ? 'ok' : o.verdict === 'não indicada' ? 'bad' : 'warn'}">${o.verdict}</td><td>${o.criteria.map((c) => `${c.ok === true ? '✓' : c.ok === false ? '✕' : '?'} ${esc(c.text)}`).join('<br/>')}</td></tr>`)
+      .join('');
+    const name = this.d.patientName();
+    const doc = `<!doctype html><html lang="pt"><head><meta charset="utf-8"><title>Laringe/hipofaringe — reunião multidisciplinar</title><style>
+body{font:11.5px/1.4 system-ui,-apple-system,Segoe UI,Roboto,sans-serif;color:#111;margin:12mm}h1{font-size:17px;margin:0}h2{font-size:13px;margin:12px 0 4px;border-bottom:1px solid #999}
+.top{display:grid;grid-template-columns:260px 1fr;gap:14px;align-items:start}.t{font-size:30px;font-weight:800;color:#1d4ed8}table{border-collapse:collapse;width:100%}td,th{border-bottom:1px solid #ddd;padding:2px 4px;text-align:left;vertical-align:top}
+.shots{display:grid;grid-template-columns:repeat(4,1fr);gap:6px}.shots figure{margin:0}.shots img{width:100%;height:42mm;object-fit:cover;border-radius:4px;background:#111}.shots figcaption{font-size:10px;color:#444}
+.ok{color:#15803d}.warn,.warnc{color:#b45309}.bad{color:#b91c1c}.muted{color:#555}.leg span{display:inline-block;width:10px;height:10px;border-radius:2px;margin:0 3px 0 10px;vertical-align:-1px}
+@media print{.noprint{display:none}}</style></head><body>
+<p class="noprint"><button onclick="print()">Imprimir / PDF</button></p>
+<h1>Laringe e hipofaringe — reunião multidisciplinar</h1><p class="muted">${esc(name || 'Doente')} · ${new Date().toLocaleDateString('pt-PT')}</p>
+<div class="top"><div>${map}<div class="leg muted"><span style="background:#a855f7"></span>endoscopia<span style="background:#f59e0b"></span>TAC</div></div><div>
+${t && e ? `<div class="t">${esc(t.t)} <span style="font-size:14px;color:#333">${esc(t.site)} (sugerido)</span></div><p>${t.reasons.map(esc).join('; ')}</p>${t.caveats.length ? `<p class="warn">${t.caveats.map(esc).join(' ')}</p>` : ''}` : '<p>Sem tumor marcado.</p>'}
+<table>${e ? row('Dimensão', `${fmt(e.maxDiameterMm)} mm · ${e.side}${e.crossesMidline ? ' · cruza a linha média' : ''}`) + row('Comissuras', `${e.anteriorCommissure ? 'anterior' : '—'} ${e.posteriorCommissure ? '· posterior' : ''}`) + row('Cartilagem', `tiroide ${e.thyroidCartMm <= 1.5 ? 'contacto' : fmt(e.thyroidCartMm, 1) + ' mm'} · cricoide ${e.cricoidMm <= 1.5 ? 'contacto' : fmt(e.cricoidMm, 1) + ' mm'}`) : ''}
+${row('Mobilidade', esc(this.clinical().mobility))}${this.ext ? row('Margem inferior', this.ext.lines.map(esc).join(' ')) + row('Tiroidectomia', esc(this.ext.thyroidectomy ?? 'não indicada')) + row('Esvaziamento', esc(this.ext.neckLevels)) : ''}
+${this.signs.length ? row('Cartilagem (TAC)', this.signs.map((g) => `${esc(g.cartilage)}: ${g.sign}`).join('; ')) : ''}
+${this.mri ? row(`RM (${this.mri.seq})`, this.mri.findings.map((x) => `${esc(x.region)}: ${esc(x.value)}`).join('; ')) : ''}
+${this.expo ? row('Exposição transoral', `${this.expo.rating}${this.tlm ? ' · ' + esc(this.tlm.scope) : ''}`) : ''}</table></div></div>
+<h2>Opções de ressecção</h2><table><tr><th>Técnica</th><th>Veredito</th><th>Critérios</th></tr>${opts}</table>
+${this.defect ? `<h2>Reconstrução e traqueostoma</h2><table>${row('Defeito faríngeo', `${fmt(this.defect.remainingMm)} mm de mucosa${this.defect.circumferential ? ', circunferencial' : ''} — ${esc(this.defect.recommendation)}`)}${this.flap ? row('Retalho', `${esc(this.flap.flap)}${this.flap.widthMm ? ` · ilha ${fmt(this.flap.widthMm)} × ${fmt(this.flap.lengthMm)} mm` : ''}`) : ''}${this.dose ? row('Risco de fístula', `${this.dose.risk} — ${this.dose.lines.map(esc).join(' ')}`) : ''}${this.stoma ? row('Prótese fonatória', `${fmt(this.stoma.prosthesisMm, 1)} mm (parede TE ${fmt(this.stoma.teWallMm, 1)} mm)`) : ''}</table>` : ''}
+${shots.length ? `<h2>Imagens</h2><div class="shots">${shots.map((x) => `<figure><img src="${x.src}"><figcaption>${esc(x.cap)}</figcaption></figure>`).join('')}</div>` : ''}
+<p class="muted" style="margin-top:14px;font-size:9.5px">SurgiPlan — apoio ao planeamento. O T e os critérios são sugestões a partir da imagem e dos dados indicados; confirmar com endoscopia, RM e discussão em reunião.</p>
+</body></html>`;
+    const w = window.open('', '_blank');
+    if (w) {
+      w.document.write(doc);
+      w.document.close();
+    } else {
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(new Blob([doc], { type: 'text/html' }));
+      a.download = 'laringe-reuniao.html';
+      a.click();
+    }
+  }
+
   /** novo exame / plano aberto */
   reset() {
     if (this.d.viewer.endoscopeActive) this.stopEndo();
@@ -426,12 +770,17 @@ export class LarynxTool {
     this.mask = null;
     this.maskKey = '';
     this.options = [];
-    for (const id of ['lx-report', 'lx-criteria', 'lx-margin', 'lx-expo-report', 'lx-recon']) $(id).innerHTML = '';
+    this.ctExtent = this.mri = this.tlm = this.partial = this.flap = this.dose = null;
+    this.signs = [];
+    this.vessels = [];
+    this.endoMap = {};
+    this.renderMap();
+    for (const id of ['lx-report', 'lx-criteria', 'lx-margin', 'lx-expo-report', 'lx-recon', 'lx-mri-report', 'lx-tlm-report', 'lx-steps-report']) $(id).innerHTML = '';
     ($('lx-res') as HTMLSelectElement).innerHTML = '';
   }
 
   serialize(): LarynxState {
-    return { clinical: this.clinical(), side: ($('lx-side') as HTMLSelectElement).value, resection: (($('lx-res') as HTMLSelectElement).value as ResectionKey) || '' };
+    return { clinical: this.clinical(), side: ($('lx-side') as HTMLSelectElement).value, resection: (($('lx-res') as HTMLSelectElement).value as ResectionKey) || '', endo: { ...this.endoMap } };
   }
 
   restore(s: LarynxState | undefined) {
@@ -441,6 +790,10 @@ export class LarynxTool {
     ($('lx-rt') as HTMLInputElement).checked = s.clinical.priorRT;
     ($('lx-lung') as HTMLInputElement).checked = s.clinical.lungOk !== false;
     ($('lx-side') as HTMLSelectElement).value = s.side;
+    if (s.endo) {
+      this.endoMap = { ...s.endo };
+      this.renderMap();
+    }
     if (s.resection) {
       const sel = $('lx-res') as HTMLSelectElement;
       if (!sel.querySelector(`option[value="${s.resection}"]`)) sel.innerHTML = `<option value="${s.resection}"></option>`;
@@ -466,6 +819,13 @@ export class LarynxTool {
     if (e && ok.length) parts.push(`Opções de ressecção: ${ok.join(', ')}.`);
     if (this.expo) parts.push(`Exposição transoral ${this.expo.rating} (${this.expo.reasons.map(esc).join(' ') || 'sem fatores de risco na imagem'}).`);
     if (this.defect) parts.push(`Defeito faríngeo: ${fmt(this.defect.remainingMm)} mm de mucosa${this.defect.circumferential ? ', circunferencial' : ''} — ${esc(this.defect.recommendation)}`);
+    if (Object.keys(this.endoMap).length) parts.push(`Endoscopia: ${ENDO_REGIONS.filter((r) => this.endoMap[r.id]).map((r) => esc(r.label)).join(', ')}.`);
+    if (this.signs.some((g) => g.sign !== 'sem alteração')) parts.push(`Cartilagem (TAC): ${this.signs.map((g) => `${esc(g.cartilage)} ${g.sign}`).join('; ')}.`);
+    if (this.mri) parts.push(`RM ${this.mri.seq}: ${this.mri.findings.map((x) => `${esc(x.region)} ${esc(x.value)}`).join('; ')}.`);
+    if (this.tlm) parts.push(`Transoral: ${esc(this.tlm.approach)} · ${esc(this.tlm.scope)}.`);
+    if (this.partial && this.partial.gapMm !== null) parts.push(`${esc(this.partial.pexyName)}: ${fmt(this.partial.gapMm)} mm, tensão ${this.partial.tension}.`);
+    if (this.flap && this.flap.widthMm) parts.push(`Retalho: ${esc(this.flap.flap)}, ilha ${fmt(this.flap.widthMm)} × ${fmt(this.flap.lengthMm)} mm.`);
+    if (this.dose) parts.push(`Risco de fístula (dose/RT): ${this.dose.risk}.`);
     if (this.stoma) parts.push(`Traqueostoma: traqueia ${fmt(this.stoma.transverseMm)} × ${fmt(this.stoma.apMm)} mm; parede TE ${fmt(this.stoma.teWallMm, 1)} mm → prótese ${fmt(this.stoma.prosthesisMm, 1)} mm.`);
     return parts.join('<br/>');
   }

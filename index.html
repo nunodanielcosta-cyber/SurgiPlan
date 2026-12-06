@@ -330,8 +330,20 @@
             <label class="chk"><input type="checkbox" id="lx-rt" /> radioterapia prévia</label>
             <label class="chk"><input type="checkbox" id="lx-lung" checked /> função pulmonar adequada</label>
           </div>
+          <div class="row">
+            <button class="btn" id="lx-auto" title="Segmenta a tiroide, a cricoide e o hioide na TAC">Detetar cartilagens (TAC)</button>
+          </div>
+          <div id="lx-auto-info"></div>
+          <p class="ck-h">Mapa endoscópico</p>
+          <div class="lx-map-wrap"><div id="lx-map"></div><div><p id="lx-map-info" class="small muted"></p><button class="btn ghost sm" id="lx-endo-clear">Limpar mapa</button></div></div>
           <button class="btn primary wide" id="lx-run">Analisar laringe e hipofaringe</button>
           <div id="lx-report" class="small"></div>
+          <p class="ck-h">RM registada</p>
+          <div class="row">
+            <label class="small">Sequência <select id="lx-mri-seq"><option value="T1">T1 (gordura dos espaços)</option><option value="T2">T2 (cartilagem × tumor)</option></select></label>
+            <button class="btn" id="lx-mri">Ler a RM</button>
+          </div>
+          <div id="lx-mri-report"></div>
           <p class="ck-h">Laringectomia</p>
           <label class="small">Técnica <select id="lx-res"></select></label>
           <div id="lx-criteria"></div>
@@ -341,6 +353,8 @@
             <button class="btn ghost" id="lx-clear">Limpar</button>
           </div>
           <div id="lx-margin"></div>
+          <button class="btn wide" id="lx-steps">Passo a passo (parciais): cortes e pexia</button>
+          <div id="lx-steps-report"></div>
           <p class="ck-h">Exposição e endoscopia</p>
           <div class="row">
             <button class="btn" id="lx-expo" disabled>Exposição transoral</button>
@@ -352,6 +366,9 @@
             <span id="lx-endo-where" class="small muted"></span>
           </div>
           <div id="lx-expo-report"></div>
+          <button class="btn wide" id="lx-tlm">Cirurgia transoral (TLM/TORS)</button>
+          <div id="lx-tlm-report"></div>
+          <button class="btn primary wide" id="lx-mdt">Relatório para a reunião multidisciplinar</button>
         </section>
 
         <section class="card" data-tab="reconstrucao">
@@ -397,6 +414,7 @@
           <p class="muted small">Após laringectomia total ou faringolaringectomia: mucosa faríngea que fica, defeito circunferencial e comprimento, reconstrução recomendada, posição e diâmetro do traqueostoma e tamanho da prótese fonatória pela parede traqueoesofágica.</p>
           <button class="btn wide" id="lx-recon-run">Calcular defeito e traqueostoma</button>
           <div id="lx-recon" class="small"></div>
+          <button class="btn" id="lx-flap-svg" disabled>Molde 1:1 da ilha cutânea (SVG)</button>
         </section>
 
         <section class="card" data-tab="reconstrucao" id="mirror-card">
@@ -653,6 +671,25 @@
             <div class="row"><label class="small">FLE (mm) <input type="number" id="nav-fle" value="1" step="0.5" min="0.1" style="width:60px" /></label><button class="btn" id="nav-register">Calcular registo</button></div>
             <div id="nav-out" class="small"></div>
           </details>
+        </section>
+
+        <section class="card" data-tab="bloco" id="lx-reg-card">
+          <h2>Registo de desfechos — laringe</h2>
+          <p class="muted small">Depois da cirurgia, registe o resultado para comparar com o que a aplicação sugeriu (T, margem, prótese, reconstrução). Fica só neste navegador, sem identificação do doente; exporte em CSV.</p>
+          <div class="grid2">
+            <label>pT <input type="text" id="lx-r-pt" placeholder="ex.: pT3" /></label>
+            <label>Margens <select id="lx-r-margins"><option value=""></option><option>R0 (≥ 5 mm)</option><option>próxima (1–5 mm)</option><option>R1</option></select></label>
+            <label>Fístula <select id="lx-r-fistula"><option value=""></option><option>não</option><option>sim</option></select></label>
+            <label>Estenose do estoma <select id="lx-r-stenosis"><option value=""></option><option>não</option><option>sim</option></select></label>
+            <label>Prótese real (mm) <input type="number" id="lx-r-prosth" step="0.5" min="4" max="22" /></label>
+            <label>Voz <select id="lx-r-voice"><option value=""></option><option>boa</option><option>razoável</option><option>má</option><option>sem voz</option></select></label>
+            <label>Deglutição (FOIS 1–7) <input type="number" id="lx-r-fois" min="1" max="7" step="1" /></label>
+          </div>
+          <div class="row">
+            <button class="btn primary" id="lx-reg-save">Guardar desfecho</button>
+            <button class="btn" id="lx-reg-csv">Exportar CSV</button>
+          </div>
+          <div id="lx-reg-stats"></div>
         </section>
 
         <section class="card" data-tab="bloco" id="postop-card">

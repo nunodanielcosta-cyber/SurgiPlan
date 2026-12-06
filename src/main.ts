@@ -454,6 +454,10 @@ const larynxTool = new LarynxTool({
     const v = state.volume!;
     setCursor([0, 1, 2].map((a) => Math.round((p[a] - v.origin[a]) / v.spacing[a])) as Vec3);
   },
+  addStructure: (n, v, o) => addStructure(n, v, o),
+  doseAt: (p) => fusionTool.doseAt(p),
+  secondary: () => fusionTool.secondaryOnGrid(),
+  patientName: () => (state.refs?.study.patientName ?? '').replace(/\^/g, ' '),
 });
 
 /** Cria (ou substitui, se overwrite e o nome já existir) uma estrutura com estes voxels. */

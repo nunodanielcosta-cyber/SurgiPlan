@@ -143,6 +143,11 @@ export class FusionTool {
     return out;
   }
 
+  /** 2.ª série reamostrada e registada na grelha da TAC (ex.: RM para a laringe). */
+  secondaryOnGrid(): { data: Float32Array; modality: string; label: string } | null {
+    return this.sec && this.info ? { data: this.sec.data, modality: this.info.modality, label: `${this.info.modality} ${this.info.description}`.trim() } : null;
+  }
+
   /** Dose (Gy) num ponto LPS, se houver RTDOSE importado. */
   doseAt(p: Vec3): number | null {
     const v = this.d.volume();
