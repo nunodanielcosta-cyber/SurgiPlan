@@ -216,6 +216,24 @@ desfechos (Cormack-Lehane, técnica, traqueotomia) com exportação CSV, para no
   sobre a pele, com a zona alcançável a verde, o fim do pedículo a amarelo, a distância necessária vs disponível e
   o desenho da ilha (distância do bordo distal ao pivô e dimensões).
 - **Preencher defeito**: aplica o retalho ao modelo (com ilha cutânea).
+- **Molde em espelho**: o plano médio-sagital é ajustado à anatomia pré-operatória (posição, rotação e inclinação, por
+  minimização da distância entre a superfície óssea e o seu espelho) e o lado saudável é copiado para o lado do
+  defeito, numa esfera à volta do ponto clicado. Mostra o molde e a parte em falta (cm³); guarda como estrutura
+  (DICOM SEG/RTSTRUCT) e exporta STL. Também atualiza o plano usado na "reconstrução por espelho" da ferramenta Região.
+- **Implantes dentários**: na mandíbula nativa ou na reconstrução. Eixo inicial perpendicular à crista com peso
+  ajustável do eixo protético; inclinações vestíbulo-lingual e mesio-distal, diâmetro e comprimento. Verificações por
+  implante: fração dentro do osso (a medular da fíbula conta como osso), espessura mínima de osso à volta (≥ 1,5 mm),
+  ápex, distância ao nervo/estruturas críticas, distância entre implantes (≥ 3 mm) e dose de radioterapia (se houver
+  RTDOSE: ≥ 50 Gy assinala risco de osteorradionecrose). **Guia de perfuração** (STL): concha sobre a crista com mangas
+  de 5 mm alinhadas com cada eixo.
+
+### Panorâmica da mandíbula
+
+- Reformatação curva ao longo da arcada (tipo ortopantomografia): a arcada é encontrada na mandíbula segmentada
+  (IA ou estrutura "Mandíbula") ou marcada à mão. Espessura do corte, deslocamento vestibular/lingual, média ou MIP,
+  janela de osso ou partes moles, escala de 10 mm.
+- Sobreposições: estruturas (tumor, nervo…), osso ressecado pelo plano (vermelho), reconstrução (laranja), traço das
+  osteotomias e implantes (cor pelo estado). Clicar na imagem posiciona os cortes 2D nesse ponto; exporta PNG.
 
 ### Integração hospitalar
 
@@ -238,6 +256,22 @@ desfechos (Cormack-Lehane, técnica, traqueotomia) com exportação CSV, para no
   TRE estimado (Fitzpatrick).
 - **Vista do doente**: linguagem simples, antes/depois e passo a passo, e **folheto** imprimível com as imagens e
   espaço para perguntas.
+- **Comandos de voz** (mãos livres, no modo bloco): "seguinte", "voltar", "início", "fim", "rodar
+  esquerda/direita/cima/baixo", "aproximar", "afastar", "vista de frente / lateral direita / de cima", "mostrar/esconder
+  osso, pele, carótida…", "realista", "cores", "repor", "sair". Português ou inglês (segue o idioma da interface).
+  Usa o reconhecimento de voz do navegador (Safari, Chrome, Edge); em alguns navegadores o áudio é processado pelo
+  serviço do fabricante.
+- **Resultado pós-operatório**: abre a TAC pós-operatória, alinha-a com a pré-operatória (informação mútua) e compara
+  a superfície óssea planeada com o osso real: mapa de cores (± mm) no 3D e tabela com desvio médio, RMS, P95,
+  máximo, % ≤ 2 mm e sinal, para toda a zona operada, reconstrução vs osso nativo, cada osteotomia e cada segmento de
+  fíbula; Dice volumétrico; e a posição real de cada implante (plataforma, ápex, ângulo e profundidade). Vai para o
+  relatório.
+
+### Comparar planos (A/B)
+
+- Guarda o plano atual como A ou B (com miniatura 3D) e compara: tecido removido por tipo, reconstrução, estruturas
+  críticas e outras estruturas atingidas, fíbula, implantes e molde. O melhor valor fica a verde; "Voltar ao A/B"
+  repõe esse plano. A comparação vai para o relatório.
 
 ### Aspeto realista (3D)
 
@@ -299,6 +333,12 @@ src/core/dicomweb.ts      cliente DICOMweb (QIDO/WADO/STOW)
 src/core/registration.ts  registo rígido por pontos, FRE/TRE, pose da câmara (DLT, PnP)
 src/core/fusion.ts        registo por informação mútua, reamostragem, SUV e segmentação metabólica
 src/core/rtdose.ts        leitura RTDOSE, dose na grelha da TAC, DVH e estatísticas
+src/core/symmetry.ts      plano médio-sagital ajustado e molde em espelho
+src/core/panoramic.ts     arcada e reformatação panorâmica da mandíbula
+src/core/implant.ts       implantes: eixo, verificações, guia de perfuração
+src/core/postop.ts        comparação plano × TAC pós-operatória e posição real dos implantes
+src/core/planCompare.ts   métricas e comparação de planos A/B
+src/core/voice.ts         interpretação dos comandos de voz
 src/ai/                   manifesto, pré-processamento e janela deslizante (nnU-Net) para ONNX
 tools/export_nnunet_onnx.py  exportação de modelos nnU-Net / TotalSegmentator para ONNX
 src/core/phantom.ts       fantoma sintético de cabeça e pescoço (HU) para demonstração/testes

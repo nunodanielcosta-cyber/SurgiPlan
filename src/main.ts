@@ -26,6 +26,13 @@ import { ReconTool } from './ui/reconTool';
 import { HospitalTool } from './ui/hospitalTool';
 import { OrTool } from './ui/orTool';
 import { FusionTool } from './ui/fusionTool';
+import { MirrorTool } from './ui/mirrorTool';
+import { ImplantTool } from './ui/implantTool';
+import { PanoTool } from './ui/panoTool';
+import { PostopTool } from './ui/postopTool';
+import { CompareTool } from './ui/compareTool';
+import { VoiceControl } from './ui/voiceControl';
+import { planMetrics } from './core/planCompare';
 import { ImageImport, isImageFile } from './ui/imageImport';
 import { adaptSegParams } from './core/imageStack';
 import { initShell, setCase, setDone, setModeHint, showTab } from './ui/shell';
@@ -101,7 +108,7 @@ function call<T extends WorkerResponse['type']>(
 }
 
 // ---------------------------------------------------------------- estado
-type Mode = 'navigate' | 'incision' | 'region' | 'measure' | 'grow' | 'flap' | 'fibula' | 'mandible' | 'brush' | 'pivot' | 'landmark';
+type Mode = 'navigate' | 'incision' | 'region' | 'measure' | 'grow' | 'flap' | 'fibula' | 'mandible' | 'brush' | 'pivot' | 'landmark' | 'mirror' | 'implant' | 'arch';
 interface HistoryEntry {
   diff: Diff;
   text: string;
@@ -506,7 +513,11 @@ const hospitalTool = new HospitalTool({
     state.files = files;
     await loadDicom();
   },
-  planLog: () => [...state.notes, ...(fusionTool.summary() ? [fusionTool.summary()] : []), ...state.history.filter((h) => !h.undone).map((h) => h.text)],
+  planLog: () => [
+    ...state.notes,
+    ...[fusionTool.summary(), implantTool.summary(), postopTool.summary(), compareTool.summary()].filter(Boolean),
+    ...state.history.filter((h) => !h.undone).map((h) => h.text),
+  ],
   structVolume: (id) => structVolumeCm3(id),
   toast: (m, ok) => toast(m, ok),
   busy: (on, msg) => setBusy(on ? 1 : -1, msg),
@@ -601,6 +612,201 @@ const fibulaTool = new FibulaTool({
     renderLog();
   },
 });
+const logNote = (html: string) => {
+  state.notes.push(html);
+  renderLog();
+};
+const cursorWorld = (): Vec3 | null => {
+  const v = state.volume;
+  return v ? ([0, 1, 2].map((a) => v.origin[a] + state.cursor[a] * v.spacing[a]) as Vec3) : null;
+};
+const goToWorld = (p: Vec3) => {
+  const v = state.volume!;
+  setCursor([0, 1, 2].map((a) => Math.max(0, Math.min(v.dims[a] - 1, Math.round((p[a] - v.origin[a]) / v.spacing[a])))) as Vec3);
+  drawOverlay();
+};
+/** Etiquetas antes de qualquer alteração do plano (anatomia pré-operatória). */
+function preopLabels(): Uint8Array | null {
+  if (!state.labels) return null;
+  const l = state.labels.slice();
+  const active = state.history.filter((h) => !h.undone);
+  for (let i = active.length - 1; i >= 0; i--) undoDiff(l, active[i].diff);
+  return l;
+}
+const mirrorTool = new MirrorTool({
+  viewer,
+  ctx: () => editCtx(),
+  cursorWorld,
+  preopLabels,
+  addStructure: (n, v, o) => addStructure(n, v, o),
+  setMidX: (x) => {
+    state.midX = x;
+    $('midx').textContent = `x = ${fmt(x)} mm`;
+  },
+  pickMode: () => setMode('mirror'),
+  toast: (m, ok) => toast(m, ok),
+  log: logNote,
+  busy: (on, msg) => setBusy(on ? 1 : -1, msg),
+  redraw: () => drawOverlay(),
+});
+const implantTool = new ImplantTool({
+  viewer,
+  ctx: () => editCtx(),
+  checkDeps: () => ({
+    structs: state.structs,
+    critical: new Map(state.structDefs.filter((d) => d.critical || /nervo|alveolar/i.test(d.name)).map((d) => [d.id, d.name])),
+    doseAt: (p) => fusionTool.doseAt(p),
+  }),
+  pickMode: () => setMode('implant'),
+  toast: (m, ok) => toast(m, ok),
+  log: logNote,
+  busy: (on, msg) => setBusy(on ? 1 : -1, msg),
+  redraw: () => drawOverlay(),
+  changed: () => scheduleAutosave(),
+});
+const panoTool = new PanoTool({
+  volume: () => state.volume,
+  structs: () => state.structs,
+  defs: () => state.structDefs,
+  mandibleMask: () => structMaskByName(/^mandíbula/i),
+  boneMask: () => null,
+  planMask: () => {
+    if (!state.labels) return null;
+    const active = state.history.filter((h) => !h.undone);
+    if (!active.length) return null;
+    const m = new Uint8Array(state.labels.length);
+    for (const h of active) {
+      const d = h.diff;
+      for (let q = 0; q < d.indices.length; q++) {
+        if (d.after[q] === LABEL_RECON) m[d.indices[q]] = 2;
+        else if (d.before[q] === LABEL_BONE && d.after[q] !== LABEL_BONE && m[d.indices[q]] !== 2) m[d.indices[q]] = 1;
+      }
+    }
+    // o que está agora como reconstrução prevalece
+    for (let i = 0; i < m.length; i++) if (m[i] && state.labels[i] === LABEL_RECON) m[i] = 2;
+    return m;
+  },
+  planes: () => mandibleTool.planes ?? [],
+  implants: () => implantTool.axes(),
+  cursorWorld,
+  goTo: goToWorld,
+  pickMode: () => setMode('arch'),
+  toast: (m, ok) => toast(m, ok),
+  redraw: () => drawOverlay(),
+});
+const postopTool = new PostopTool({
+  viewer,
+  worker: (req, transfer, msg) => call(req, transfer, msg) as Promise<any>,
+  volume: () => state.volume,
+  labels: () => state.labels,
+  primarySeries: () => state.refs?.seriesUID ?? '',
+  activeDiffs: () => state.history.filter((h) => !h.undone).map((h) => h.diff),
+  planes: () => mandibleTool.planes ?? [],
+  fibulaJoints: () => fibulaTool.plan?.joints ?? [],
+  implants: () => implantTool.implants,
+  hideBone: (hide) => hideBoneLayers(hide),
+  render: () => renderSlices(),
+  toast: (m, ok) => toast(m, ok),
+  log: logNote,
+  busy: (on, msg) => setBusy(on ? 1 : -1, msg),
+});
+let boneHiddenBefore: Map<number, boolean> | null = null;
+function hideBoneLayers(hide: boolean) {
+  const ids = [LABEL_BONE, LABEL_RECON];
+  if (hide && !boneHiddenBefore) {
+    boneHiddenBefore = new Map(ids.map((id) => [id, state.defs.find((d) => d.id === id)!.visible]));
+    for (const d of state.defs) if (ids.includes(d.id)) {
+      d.visible = false;
+      viewer.updateLabel(d);
+    }
+  } else if (!hide && boneHiddenBefore) {
+    for (const d of state.defs) if (boneHiddenBefore.has(d.id)) {
+      d.visible = boneHiddenBefore.get(d.id)!;
+      viewer.updateLabel(d);
+    }
+    boneHiddenBefore = null;
+  }
+  renderLayers();
+}
+const compareTool = new CompareTool({
+  metrics: (name) => {
+    const v = state.volume;
+    if (!v || !state.labels) return null;
+    const active = state.history.filter((h) => !h.undone);
+    const extra: { label: string; value: string }[] = [];
+    const fp = fibulaTool.plan;
+    if (fp) extra.push({ label: 'Fíbula', value: `${fp.lengths.length} segmento(s) · ${fmt(fp.totalLength, 0)} mm · desvio máx. ${fmt(fp.maxDevMm, 1)} mm` });
+    if (mandibleTool.planes) extra.push({ label: 'Osteotomias mandibulares', value: 'definidas' });
+    if (implantTool.implants.length) {
+      const ok = implantTool.implants.filter((i) => i.check?.status === 'ok').length;
+      extra.push({ label: 'Implantes', value: `${implantTool.implants.length} (${ok} sem alertas)` });
+    }
+    if (mirrorTool.result) extra.push({ label: 'Molde em espelho: em falta', value: `${fmt(mirrorTool.result.missingCm3, 1)} cm³` });
+    if (flapTool.simulated) extra.push({ label: 'Retalho local', value: 'simulado' });
+    return planMetrics(name, active.map((h) => h.diff), active.map((h) => h.text), v.spacing[0] * v.spacing[1] * v.spacing[2], state.structs,
+      new Map(state.structDefs.map((d) => [d.id, { name: d.name, critical: d.critical }])), extra);
+  },
+  snapshot: () => buildPlan(false),
+  restore: (bytes) => openPlan(bytes),
+  thumbnail: () => viewer.screenshot(),
+  toast: (m, ok) => toast(m, ok),
+});
+const voice = new VoiceControl({
+  targets: () => [...state.defs.map((d) => d.name), ...state.structDefs.map((d) => d.name)],
+  toast: (m, ok) => toast(m, ok),
+  run: (c) => {
+    switch (c.cmd) {
+      case 'next':
+      case 'prev':
+      case 'first':
+      case 'last': {
+        const n = state.history.length, k = state.history.filter((h) => !h.undone).length;
+        orTool.go(c.cmd === 'next' ? k + 1 : c.cmd === 'prev' ? k - 1 : c.cmd === 'first' ? 0 : n);
+        return `passo ${state.history.filter((h) => !h.undone).length} de ${n}`;
+      }
+      case 'rotate':
+        viewer.orbit(c.dir === 'left' ? -30 : c.dir === 'right' ? 30 : 0, c.dir === 'up' ? -20 : c.dir === 'down' ? 20 : 0);
+        return null;
+      case 'zoom':
+        viewer.dolly(c.dir === 'in' ? 0.75 : 1.33);
+        return null;
+      case 'view':
+        viewer.setView(c.view);
+        return null;
+      case 'reset':
+        if (state.volume) {
+          const v = state.volume;
+          viewer.frame(v.origin, [0, 1, 2].map((a) => v.origin[a] + (v.dims[a] - 1) * v.spacing[a]) as Vec3);
+        }
+        return null;
+      case 'realistic':
+        viewer.setRealistic(c.on);
+        return c.on ? 'modo realista' : 'cores por tecido';
+      case 'exit':
+        orTool.exit();
+        return null;
+      case 'show': {
+        const d = state.defs.find((x) => x.name === c.target);
+        if (d) {
+          d.visible = c.on;
+          viewer.updateLabel(d);
+          renderLayers();
+        } else {
+          const s = state.structDefs.find((x) => x.name === c.target);
+          if (!s) return 'não encontrado';
+          s.visible = c.on;
+          viewer.updateLabel(structMeshDef(s));
+          renderStructures();
+        }
+        return `${c.on ? 'mostrar' : 'esconder'} ${c.target}`;
+      }
+      default:
+        return null;
+    }
+  },
+});
+
+
 const sliceViews: Record<Axis, SliceView> = {
   axial: new SliceView($('c-axial') as HTMLCanvasElement, 'axial', (ijk, info) => slicePick(ijk, info), (ijk, e) => brushHover('axial', ijk, e)),
   coronal: new SliceView($('c-coronal') as HTMLCanvasElement, 'coronal', (ijk, info) => slicePick(ijk, info), (ijk, e) => brushHover('coronal', ijk, e)),
@@ -712,6 +918,10 @@ async function setVolume(vol: Volume, structs?: Uint8Array, nonDicom = false) {
   flapTool.clear();
   fibulaTool.clear();
   mandibleTool.clear();
+  mirrorTool.clear();
+  implantTool.clear();
+  panoTool.clear();
+  postopTool.clear();
   state.params = pendingParams ?? defaultSegParams(vol);
   pendingParams = null;
   state.cursor = [Math.floor(vol.dims[0] / 2), Math.floor(vol.dims[1] / 2), Math.floor(vol.dims[2] / 2)];
@@ -1128,6 +1338,8 @@ async function buildPlan(includeImage: boolean): Promise<Uint8Array> {
       flap: flapTool.center ? { center: flapTool.center, simulated: flapTool.simulated } : null,
       fibula: fibulaTool.points.length ? { points: fibulaTool.points, planned: !!fibulaTool.plan } : null,
       mandible: mandibleTool.serialize(),
+      implants: implantTool.serialize(),
+      archPoints: panoTool.points,
       airwayOutcome: airwayTool.outcome(),
       airwayAnalysed: !!airwayTool.report,
       refs: state.refs,
@@ -1235,6 +1447,8 @@ async function openPlan(file: File | Uint8Array, recovered = false) {
       if (meta.flap.simulated) flapTool.simulate();
     }
     if (meta.mandible) await mandibleTool.restore(meta.mandible);
+    implantTool.restore(meta.implants);
+    panoTool.points = meta.archPoints ?? [];
     if (meta.refs && !state.refs) state.refs = meta.refs;
     state.landmarks = meta.landmarks ?? [];
     renderLandmarkCount();
@@ -1490,7 +1704,7 @@ function renderSlices() {
       sv.render({
         volume: vol, labels: state.labels, cursor: state.cursor, window: state.wl.window, level: state.wl.level,
         overlay: state.overlay, marks, structs, structColors, seed: state.mode === 'grow' ? state.seed : null,
-        layers: fusionTool.layers(),
+        layers: [...fusionTool.layers(), ...postopTool.layers()],
       });
     const fc = document.getElementById('fu-cursor');
     if (fc) fc.textContent = fusionTool.cursorText();
@@ -1572,6 +1786,9 @@ function updateToolUI() {
   if (state.mode === 'measure') info = n === 1 ? 'Clique no segundo ponto.' : state.measurements.length ? `Última medição: ${fmt(length(sub(state.measurements.at(-1)!.b, state.measurements.at(-1)!.a)))} mm` : '';
   if (state.mode === 'landmark') info = `Clique no modelo o ponto ${state.landmarks.length + 1} (${LANDMARK_NAMES[state.landmarks.length] ?? 'livre'}). Navegar = terminar.`;
   if (state.mode === 'pivot') info = 'Clique na pele no local do pivô do retalho.';
+  if (state.mode === 'implant') info = `Clique no osso para colocar o implante ${implantTool.implants.length + 1}. Navegar = terminar.`;
+  if (state.mode === 'arch') info = `Clique ao longo da mandíbula, da direita para a esquerda do doente (${panoTool.points.length} ponto(s)). Navegar = terminar.`;
+  if (state.mode === 'mirror') info = 'Clique no centro do defeito (lado a reconstruir).';
   if (state.mode === 'brush') info = 'Pincel: clique/arraste nas vistas 2D para contornar o tumor (ou outra estrutura). Navegar = terminar.';
   if (state.mode === 'navigate') info = 'Arraste para rodar, roda do rato para zoom, botão direito para deslocar. Clique na superfície para posicionar os cortes 2D.';
   if (state.mode === 'mandible') {
@@ -1640,6 +1857,15 @@ function drawOverlay() {
     viewer.addPoints(fibulaTool.points.map((q) => q.p), 0xffb84f);
     if (fibulaTool.plan) viewer.addPolyline(fibulaTool.plan.curve, 0xffffff);
     else if (fibulaTool.points.length >= 2) viewer.addPolyline(fibulaTool.points.map((q) => q.p), 0xffb84f);
+  }
+  // molde em espelho (plano médio) e arcada da panorâmica
+  for (const o of mirrorTool.overlay()) {
+    if (o.pts.length === 1) viewer.addPoints(o.pts, o.color, 2);
+    else viewer.addPolyline(o.pts, o.color);
+  }
+  if (panoTool.points.length) {
+    viewer.addPoints(panoTool.points, 0xa78bfa, 1.4);
+    if (panoTool.points.length >= 2) viewer.addPolyline(panoTool.points, 0xa78bfa);
   }
   // desenho do retalho local
   if (state.mode === 'flap' || flapTool.center) for (const l of flapTool.designLines()) viewer.addPolyline(l.pts, l.color);
@@ -1824,7 +2050,7 @@ function renderLog() {
 let down: { x: number; y: number } | null = null;
 const canvas3d = viewer.renderer.domElement;
 // ---- Apple Pencil (e rato): pré-visualização ao pairar e traçado contínuo da incisão/região
-const HOVER_MODES = new Set<Mode>(['incision', 'region', 'measure', 'fibula', 'mandible', 'flap', 'landmark', 'pivot']);
+const HOVER_MODES = new Set<Mode>(['incision', 'region', 'measure', 'fibula', 'mandible', 'flap', 'landmark', 'pivot', 'implant', 'arch', 'mirror']);
 const STROKE_MODES = new Set<Mode>(['incision', 'region']);
 let hoverRaf = 0;
 let hoverEv: PointerEvent | null = null;
@@ -1835,7 +2061,8 @@ function surfaceHit(e: PointerEvent) {
   const ctx = editCtx();
   if (!ctx) return null;
   const ray = viewer.rayFromEvent(e);
-  if (state.mode === 'mandible') return raymarch(ctx, ray.from, ray.dir, { pickable: new Set([LABEL_BONE, LABEL_RECON]), clipTest });
+  if (state.mode === 'mandible' || state.mode === 'implant' || state.mode === 'arch' || (state.mode === 'mirror' && ($('mi-tissue') as HTMLSelectElement).value === 'bone'))
+    return raymarch(ctx, ray.from, ray.dir, { pickable: new Set([LABEL_BONE, LABEL_RECON]), clipTest });
   return raymarch(ctx, ray.from, ray.dir, pickOptions());
 }
 
@@ -1923,6 +2150,20 @@ canvas3d.addEventListener('pointerup', (e) => {
   if (state.mode === 'pivot') {
     reconTool.setPivot(hit.p);
     setMode('navigate');
+    return;
+  }
+  if (state.mode === 'implant' || state.mode === 'arch' || state.mode === 'mirror') {
+    const boneOnly = state.mode !== 'mirror' || ($('mi-tissue') as HTMLSelectElement).value === 'bone';
+    const bh = boneOnly ? raymarch(ctx, ray.from, ray.dir, { pickable: new Set([LABEL_BONE, LABEL_RECON]), clipTest }) : hit;
+    if (!bh) return;
+    if (state.mode === 'implant') implantTool.add(bh);
+    else if (state.mode === 'arch') panoTool.addPoint(bh.p);
+    else {
+      mirrorTool.setCenter(bh.p);
+      setMode('navigate');
+    }
+    drawOverlay();
+    updateToolUI();
     return;
   }
   if (state.mode === 'mandible') {
@@ -2204,7 +2445,7 @@ renderLog();
 setMode('navigate');
 
 // API mínima para testes automáticos
-(window as any).surgiplan = { aiTool, state, viewer, loadPhantom, applyTool, setMode, undo, raymarch, editCtx, slicePick, flapTool, fibulaTool, oncologyTool, addStructure, reconTool, orTool, fusionTool };
+(window as any).surgiplan = { aiTool, state, viewer, loadPhantom, applyTool, setMode, undo, raymarch, editCtx, slicePick, flapTool, fibulaTool, oncologyTool, addStructure, reconTool, orTool, fusionTool, mirrorTool, implantTool, panoTool, postopTool, compareTool, voice, mandibleTool, buildPlan };
 
 // arranque automático com o fantoma (?demo)
 if (new URLSearchParams(location.search).has('demo')) loadPhantom().catch((e) => toast(e.message));

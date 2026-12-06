@@ -145,20 +145,20 @@ export function resectSegment(ctx: EditContext, pts: SurfacePoint[], radius = 22
 
 // ---------------------------------------------------------------- grelha fina local (voxelização)
 
-interface FineGrid {
+export interface FineGrid {
   origin: Vec3;
   h: number;
   dims: [number, number, number];
   f: Uint8Array;
 }
 
-function fineGrid(lo: Vec3, hi: Vec3, h: number): FineGrid {
+export function fineGrid(lo: Vec3, hi: Vec3, h: number): FineGrid {
   const dims: [number, number, number] = [0, 1, 2].map((a) => Math.max(2, Math.ceil((hi[a] - lo[a]) / h) + 1)) as [number, number, number];
   if (dims[0] * dims[1] * dims[2] > 40e6) throw new Error('Região demasiado grande para a malha fina.');
   return { origin: lo, h, dims, f: new Uint8Array(dims[0] * dims[1] * dims[2]) };
 }
 
-function gridMesh(g: FineGrid, smooth = 0.7, taubin = 4): MeshData {
+export function gridMesh(g: FineGrid, smooth = 0.7, taubin = 4): MeshData {
   const fl = new Float32Array(g.f.length);
   for (let i = 0; i < fl.length; i++) fl[i] = g.f[i];
   const b = gaussianBlur3D(fl, g.dims, smooth);
@@ -166,7 +166,7 @@ function gridMesh(g: FineGrid, smooth = 0.7, taubin = 4): MeshData {
 }
 
 /** Distância (mm) ao osso, por interpolação na grelha de trabalho (distância local até maxMm). */
-function boneDistanceSampler(ctx: EditContext, bone: Uint8Array, lo: Vec3, hi: Vec3, maxMm: number) {
+export function boneDistanceSampler(ctx: EditContext, bone: Uint8Array, lo: Vec3, hi: Vec3, maxMm: number) {
   const [nx, ny] = ctx.dims, sp = ctx.spacing, o = ctx.origin;
   const i0 = Math.max(0, Math.floor((lo[0] - o[0]) / sp[0]) - 2), i1 = Math.min(ctx.dims[0] - 1, Math.ceil((hi[0] - o[0]) / sp[0]) + 2);
   const j0 = Math.max(0, Math.floor((lo[1] - o[1]) / sp[1]) - 2), j1 = Math.min(ctx.dims[1] - 1, Math.ceil((hi[1] - o[1]) / sp[1]) + 2);

@@ -351,6 +351,65 @@
           </div>
         </section>
 
+        <section class="card" data-tab="reconstrucao" id="mirror-card">
+          <h2>Molde em espelho</h2>
+          <p class="muted small">Copia o lado saudável para o lado do defeito, com o plano médio-sagital ajustado à anatomia do doente (posição e inclinações). Serve de molde para a fíbula, a placa ou uma reconstrução da órbita/malar.</p>
+          <div class="grid2">
+            <label>Tecido
+              <select id="mi-tissue"><option value="bone">Osso</option><option value="face">Contorno facial (pele)</option></select>
+            </label>
+            <label>Raio da região (mm) <input type="number" id="mi-radius" value="35" step="5" min="10" max="90" /></label>
+          </div>
+          <div class="row">
+            <button class="btn" id="mi-plane">1 · Plano médio</button>
+            <button class="btn" id="mi-pick" data-pick="mirror">2 · Clicar no defeito</button>
+            <button class="btn" id="mi-cursor" title="Usa o ponto das vistas 2D">Usar cursor 2D</button>
+          </div>
+          <p id="mi-info" class="info"></p>
+          <div class="row">
+            <button class="btn" id="mi-struct" disabled>Guardar como estrutura</button>
+            <button class="btn" id="mi-stl" disabled>STL molde</button>
+            <button class="btn" id="mi-stl-missing" disabled>STL só o que falta</button>
+            <button class="btn" id="mi-clear" disabled>Limpar</button>
+          </div>
+        </section>
+
+        <section class="card" data-tab="reconstrucao" id="implant-card">
+          <h2>Implantes dentários</h2>
+          <p class="muted small">Planeie os implantes na mandíbula nativa ou na reconstrução (fíbula, crista ilíaca). Cada implante é verificado: osso à volta, distância ao nervo e a outras estruturas críticas, distância entre implantes e dose de radioterapia (se importada).</p>
+          <div class="grid2">
+            <label>Diâmetro (mm) <input type="number" id="im-d" value="4.1" step="0.1" min="3" max="6.5" /></label>
+            <label>Comprimento (mm) <input type="number" id="im-l" value="10" step="0.5" min="6" max="18" /></label>
+            <label>Inclinação vest.-lingual <span id="im-bl-v" class="muted">0°</span><input type="range" id="im-bl" min="-30" max="30" step="1" value="0" /></label>
+            <label>Inclinação mesio-distal <span id="im-md-v" class="muted">0°</span><input type="range" id="im-md" min="-30" max="30" step="1" value="0" /></label>
+            <label>Eixo protético (vertical) <span id="im-pro-v" class="muted">50 %</span><input type="range" id="im-pro" min="0" max="100" step="5" value="50" /></label>
+            <label>Implante <select id="im-sel"></select></label>
+          </div>
+          <div class="row">
+            <button class="btn primary" id="im-add" data-pick="implant">Colocar implante</button>
+            <button class="btn" id="im-del" disabled>Remover</button>
+          </div>
+          <div id="im-table" class="small"></div>
+          <div class="row">
+            <button class="btn" id="im-guide" disabled>Guia de perfuração</button>
+            <button class="btn" id="im-stl-guide" disabled>STL guia</button>
+            <button class="btn" id="im-stl-impl" disabled>STL implantes</button>
+            <button class="btn" id="im-clear" disabled>Limpar</button>
+          </div>
+          <p class="muted small">A guia assenta na crista do modelo planeado e tem mangas de 5 mm (orifício de 5,1 mm) para mangas metálicas do sistema de implantes.</p>
+        </section>
+
+        <section class="card" data-tab="anatomia" id="pano-card">
+          <h2>Panorâmica da mandíbula</h2>
+          <p class="muted small">Mandíbula "desenrolada" numa só imagem (como uma ortopantomografia), com o tumor, as estruturas, as osteotomias e os implantes. A arcada é encontrada automaticamente na mandíbula segmentada; também pode marcá-la.</p>
+          <div class="row">
+            <button class="btn primary" id="pa-open">Abrir panorâmica</button>
+            <button class="btn" id="pa-pick" data-pick="arch">Marcar arcada</button>
+            <button class="btn" id="pa-auto" disabled>Arcada automática</button>
+          </div>
+          <p id="pa-info" class="info"></p>
+        </section>
+
         <section class="card" data-tab="anatomia">
           <h2>Planos de corte</h2>
           <div id="clips"></div>
@@ -524,7 +583,9 @@
           <div class="row">
             <button class="btn primary" id="or-start">Modo bloco</button>
             <button class="btn" id="pv-start">Vista do doente</button>
+            <button class="btn" id="voice-toggle" title="Comandos de voz (mãos livres)">Comandos de voz</button>
           </div>
+          <p id="voice-help" class="muted small hidden"></p>
           <div class="row">
             <button class="btn" id="ar-start">RA com câmara</button>
             <button class="btn" id="xr-ar">RA imersiva</button>
@@ -538,6 +599,45 @@
             <div class="row"><label class="small">FLE (mm) <input type="number" id="nav-fle" value="1" step="0.5" min="0.1" style="width:60px" /></label><button class="btn" id="nav-register">Calcular registo</button></div>
             <div id="nav-out" class="small"></div>
           </details>
+        </section>
+
+        <section class="card" data-tab="bloco" id="postop-card">
+          <h2>Resultado pós-operatório</h2>
+          <p class="muted small">Abra a TAC pós-operatória: é alinhada com a pré-operatória (registo automático no crânio) e a superfície óssea planeada é colorida pela distância ao osso real. Mede também a posição dos implantes.</p>
+          <div class="row">
+            <label class="btn">Pasta DICOM pós-op<input type="file" id="po-dir" webkitdirectory multiple hidden /></label>
+            <label class="btn">Ficheiros<input type="file" id="po-files" multiple hidden /></label>
+          </div>
+          <p id="po-info" class="small muted"></p>
+          <div class="grid2">
+            <label>Limiar do osso (HU) <input type="number" id="po-hu" value="250" step="25" /></label>
+            <label>Metal a partir de (HU) <input type="number" id="po-metal" value="2500" step="100" /></label>
+            <label>Margem à volta da cirurgia (mm) <input type="number" id="po-margin" value="20" step="5" min="5" /></label>
+            <label>Escala de cores (± mm) <input type="number" id="po-lim" value="4" step="0.5" min="0.5" /></label>
+          </div>
+          <div class="row">
+            <button class="btn" id="po-register" disabled>Registar de novo</button>
+            <button class="btn primary" id="po-run" disabled>Comparar com o plano</button>
+            <button class="btn" id="po-clear" disabled>Limpar</button>
+          </div>
+          <div class="row">
+            <label class="chk-row row small"><input type="checkbox" id="po-show" checked /> TAC pós-op nas vistas 2D</label>
+            <label class="chk-row row small"><input type="checkbox" id="po-actual" /> Osso real (3D)</label>
+          </div>
+          <div id="po-legend" class="hidden"><div class="po-bar"></div><div class="ticks"><span id="po-l1">−4</span><span>0</span><span id="po-l2">+4 mm</span></div><div class="muted small">azul: osso real excede o plano · vermelho: osso real aquém do plano</div></div>
+          <div id="po-report" class="small"></div>
+        </section>
+
+        <section class="card" data-tab="cirurgia" id="cmp-card">
+          <h2>Comparar planos (A/B)</h2>
+          <p class="muted small">Guarde o plano atual como A, experimente outra opção (margens, retalho, nível das osteotomias…) e guarde como B. A tabela compara o tecido removido, as estruturas críticas atingidas e a reconstrução.</p>
+          <div class="row">
+            <button class="btn" id="cmp-a">Guardar como A</button>
+            <button class="btn" id="cmp-b">Guardar como B</button>
+            <button class="btn" id="cmp-load-a" disabled>Voltar ao A</button>
+            <button class="btn" id="cmp-load-b" disabled>Voltar ao B</button>
+          </div>
+          <div id="cmp-table" class="small"></div>
         </section>
 
         <section class="card" data-tab="cirurgia">
@@ -567,7 +667,8 @@
           <button class="btn" id="ar-exit">Sair</button>
         </div>
         <div id="or-bar" class="mode-bar">
-          <div class="or-head"><b id="or-count"></b><span><button class="btn" id="or-prev">◀ Anterior</button><button class="btn primary" id="or-next">Seguinte ▶</button><button class="btn" id="or-exit">Sair</button></span></div>
+          <div class="or-head"><b id="or-count"></b><span><button class="btn" id="or-prev">◀ Anterior</button><button class="btn primary" id="or-next">Seguinte ▶</button><button class="btn" id="or-voice" title="Comandos de voz">🎤 Voz</button><button class="btn" id="or-exit">Sair</button></span></div>
+          <div id="voice-ind" class="hidden"><span class="dot"></span><span id="voice-heard">A ouvir…</span></div>
           <div id="or-text"></div>
           <ol id="or-list"></ol>
         </div>
@@ -681,6 +782,22 @@
               <h4>Liability</h4>
               <p>The application is provided "as is", without warranty. Clinical use is the user's responsibility.</p>
             </div>
+          </div>
+        </div>
+        <div id="pano-pop" class="hidden" role="dialog" aria-modal="true">
+          <div class="pa-card">
+            <div class="pa-head">
+              <b>Panorâmica da mandíbula</b>
+              <label class="small">Espessura <span id="pa-thick-v">12 mm</span><input type="range" id="pa-thick" min="1" max="30" step="1" value="12" /></label>
+              <label class="small">Vestibular ↔ lingual <span id="pa-off-v">0 mm</span><input type="range" id="pa-off" min="-12" max="12" step="0.5" value="0" /></label>
+              <label class="small">Modo <select id="pa-mode"><option value="mean">média</option><option value="mip">MIP</option></select></label>
+              <label class="small">Janela <select id="pa-wl"><option value="bone">osso</option><option value="soft">partes moles</option></select></label>
+              <label class="small chk-row row"><input type="checkbox" id="pa-ovl" checked /> estruturas</label>
+              <button class="btn" id="pa-png">PNG</button>
+              <button class="icon-btn" id="pa-close" title="Fechar">✕</button>
+            </div>
+            <div class="pa-body"><canvas id="pa-canvas"></canvas><div class="pa-side"><span>dto.</span><span>esq.</span></div></div>
+            <p id="pa-status" class="small muted">Clique na imagem para posicionar os cortes 2D nesse ponto.</p>
           </div>
         </div>
         <div id="brush-cursor" class="hidden"></div>

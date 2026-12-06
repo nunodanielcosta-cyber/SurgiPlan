@@ -143,6 +143,15 @@ export class FusionTool {
     return out;
   }
 
+  /** Dose (Gy) num ponto LPS, se houver RTDOSE importado. */
+  doseAt(p: Vec3): number | null {
+    const v = this.d.volume();
+    if (!v || !this.dose) return null;
+    const i = Math.round((p[0] - v.origin[0]) / v.spacing[0]), j = Math.round((p[1] - v.origin[1]) / v.spacing[1]), k = Math.round((p[2] - v.origin[2]) / v.spacing[2]);
+    if (i < 0 || j < 0 || k < 0 || i >= v.dims[0] || j >= v.dims[1] || k >= v.dims[2]) return null;
+    return this.dose.data[i + v.dims[0] * (j + v.dims[1] * k)];
+  }
+
   /** Valores no cursor (para a linha de estado). */
   cursorText(): string {
     const v = this.d.volume();

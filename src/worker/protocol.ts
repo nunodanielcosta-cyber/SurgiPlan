@@ -45,9 +45,9 @@ export type WorkerRequest =
       fallback?: Volume;
     }
   /** série secundária (RM/PET/TAC) e RTDOSE; ficam guardados no worker */
-  | { id: number; type: 'secondary'; files: ArrayBuffer[]; maxVoxels: number; seriesUID?: string; excludeSeries?: string }
-  | { id: number; type: 'register'; primary: Volume; init: import('../core/fusion').RigidParams; autoInit?: boolean }
-  | ({ id: number; type: 'resample'; params: import('../core/fusion').RigidParams; center: Volume['origin'] } & Grid)
+  | { id: number; type: 'secondary'; files: ArrayBuffer[]; maxVoxels: number; seriesUID?: string; excludeSeries?: string; slot?: 'postop' }
+  | { id: number; type: 'register'; primary: Volume; init: import('../core/fusion').RigidParams; autoInit?: boolean; slot?: 'postop' }
+  | ({ id: number; type: 'resample'; params: import('../core/fusion').RigidParams; center: Volume['origin']; slot?: 'postop' } & Grid)
   | ({ id: number; type: 'doseGrid'; index: number; params?: import('../core/fusion').RigidParams; center?: Volume['origin'] } & Grid);
 
 export type WorkerResponse =

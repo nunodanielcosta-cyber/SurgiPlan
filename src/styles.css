@@ -458,3 +458,41 @@ html[lang='en'] .lg-pt, html:not([lang='en']) .lg-en { display: none; }
 #brush-cursor.erase { border-color: #e5e7eb; background: rgba(229, 231, 235, 0.1); border-style: dashed; }
 #brush-cursor.hidden { display: none; }
 #slices canvas, #viewport canvas { touch-action: none; }
+
+/* panorâmica da mandíbula */
+#pano-pop { position: fixed; inset: 0; z-index: 65; display: grid; place-items: center; padding: 14px; background: rgba(3, 6, 10, 0.7); }
+#pano-pop.hidden { display: none; }
+#pano-pop .pa-card { width: min(1400px, 100%); max-height: calc(100vh - 28px); display: flex; flex-direction: column; gap: 8px; padding: 12px 14px; border-radius: 14px; background: var(--panel-2); border: 1px solid var(--line-2); box-shadow: 0 24px 60px rgba(0, 0, 0, 0.55); }
+#pano-pop .pa-head { display: flex; flex-wrap: wrap; gap: 10px 16px; align-items: center; }
+#pano-pop .pa-head b { margin-right: auto; font-size: 14px; }
+#pano-pop .pa-head label { display: flex; align-items: center; gap: 6px; color: var(--muted); }
+#pano-pop .pa-head input[type='range'] { width: 110px; }
+#pano-pop .pa-body { position: relative; min-height: 0; flex: 1; display: flex; flex-direction: column; }
+#pa-canvas { width: 100%; max-height: calc(100vh - 170px); object-fit: contain; background: #000; border-radius: 8px; cursor: crosshair; image-rendering: auto; touch-action: none; }
+#pano-pop .pa-side { display: flex; justify-content: space-between; font-size: 11px; color: var(--muted); padding: 2px 4px 0; }
+
+/* comparação pós-operatória */
+#po-legend { margin: 6px 0; }
+#po-legend .po-bar { height: 10px; border-radius: 4px; background: linear-gradient(90deg, #2643e6 0%, #2fb37a 50%, #ff3a1f 100%); }
+#po-legend .ticks { display: flex; justify-content: space-between; font-size: 10.5px; color: var(--muted); margin-top: 3px; }
+#po-legend.hidden { display: none; }
+
+/* implantes */
+.st-ok { color: var(--ok); }
+.st-warn { color: var(--warn); }
+.st-bad { color: #ff5b5b; }
+#im-table tr.sel td { background: var(--accent-soft); }
+#im-table tr { cursor: pointer; }
+
+/* comparar planos */
+#cmp-table td.better { color: var(--ok); font-weight: 600; }
+#cmp-table .thumbs { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; margin: 6px 0; }
+#cmp-table .thumbs img { width: 100%; border-radius: 6px; border: 1px solid var(--line); }
+#cmp-table .thumbs figcaption { font-size: 11px; color: var(--muted); text-align: center; }
+
+/* comandos de voz */
+#voice-ind { display: flex; align-items: center; gap: 8px; margin: 6px 0 0; font-size: 12.5px; color: var(--muted); }
+#voice-ind.hidden { display: none; }
+#voice-ind .dot { width: 9px; height: 9px; border-radius: 50%; background: #ff4f4f; animation: vpulse 1.2s infinite; }
+@keyframes vpulse { 0%, 100% { opacity: 1; transform: scale(1); } 50% { opacity: 0.35; transform: scale(0.75); } }
+body.voice-on #voice-toggle, body.voice-on #or-voice { background: #ff4f4f22; border-color: #ff4f4f; }

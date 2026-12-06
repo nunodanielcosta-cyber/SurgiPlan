@@ -308,6 +308,31 @@ export class Viewer3D {
     this.needsRender = true;
   }
 
+  /** Roda a câmara à volta do alvo (graus): azimute (esquerda/direita) e elevação. */
+  orbit(dAzDeg: number, dElDeg = 0) {
+    const t = this.controls.target;
+    const off = this.camera.position.clone().sub(t);
+    const up = this.camera.up.clone().normalize();
+    off.applyAxisAngle(up, (dAzDeg * Math.PI) / 180);
+    const right = new THREE.Vector3().crossVectors(off, up).normalize();
+    const cand = off.clone().applyAxisAngle(right, (dElDeg * Math.PI) / 180);
+    if (Math.abs(cand.clone().normalize().dot(up)) < 0.98) off.copy(cand);
+    this.camera.position.copy(t).add(off);
+    this.camera.lookAt(t);
+    this.controls.update();
+    this.needsRender = true;
+  }
+
+  /** Aproxima (factor < 1) ou afasta (> 1) a câmara do alvo. */
+  dolly(factor: number) {
+    const t = this.controls.target;
+    const off = this.camera.position.clone().sub(t).multiplyScalar(factor);
+    if (off.length() < 40 || off.length() > 4000) return;
+    this.camera.position.copy(t).add(off);
+    this.controls.update();
+    this.needsRender = true;
+  }
+
   setPalette(defs: LabelDef[]) {
     for (const d of defs) this.palette.set(d.paletteCode ?? d.id, new THREE.Color(d.color));
     this.recolor();
@@ -509,7 +534,7 @@ export class Viewer3D {
 
   private customs = new Map<string, THREE.Mesh>();
   /** Malhas auxiliares (ex.: segmentos de fíbula planeados). mesh = null remove. */
-  setCustomMesh(name: string, mesh: MeshData | null, color = '#ffffff', opacity = 1) {
+  setCustomMesh(name: string, mesh: (MeshData & { colors?: Float32Array }) | null, color = '#ffffff', opacity = 1) {
     const old = this.customs.get(name);
     if (old) {
       old.geometry.dispose();
@@ -521,7 +546,8 @@ export class Viewer3D {
       g.setAttribute('position', new THREE.BufferAttribute(mesh.positions, 3));
       g.setAttribute('normal', new THREE.BufferAttribute(mesh.normals, 3));
       g.setIndex(new THREE.BufferAttribute(mesh.indices, 1));
-      const mat = new THREE.MeshStandardMaterial({ color, roughness: 0.6, transparent: opacity < 1, opacity, side: THREE.DoubleSide });
+      if (mesh.colors) g.setAttribute('color', new THREE.BufferAttribute(mesh.colors, 3));
+      const mat = new THREE.MeshStandardMaterial({ color: mesh.colors ? '#ffffff' : color, vertexColors: !!mesh.colors, roughness: 0.6, transparent: opacity < 1, opacity, side: THREE.DoubleSide });
       mat.clippingPlanes = this.clipPlanes;
       patchBackfaceBias(mat, 0.35, 0.2);
       const m = new THREE.Mesh(g, mat);

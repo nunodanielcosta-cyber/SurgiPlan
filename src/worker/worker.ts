@@ -30,6 +30,8 @@ let seriesSampler: SeriesSampler | null = null;
 let seriesSlices: DicomSlice[] | null = null;
 /** série secundária (fusão) e doses importadas */
 let secVol: Volume | null = null;
+/** TAC pós-operatória (controlo de qualidade), independente da 2.ª série da fusão */
+let postVol: Volume | null = null;
 let doses: RTDose[] = [];
 
 /** processos de cálculo auxiliares (um por núcleo, menos este) */
@@ -219,7 +221,7 @@ ctx.onmessage = async (ev: MessageEvent<WorkerRequest>) => {
             warnings.push((e as Error).message);
           }
         }
-        if (newDoses.length) doses = newDoses;
+        if (newDoses.length && req.slot !== 'postop') doses = newDoses;
         const series = summarizeSeries(slices);
         let info = null;
         let selected = '';
@@ -237,12 +239,13 @@ ctx.onmessage = async (ev: MessageEvent<WorkerRequest>) => {
               suvNote = `SUV (peso ${pet.weightKg} kg, ${(pet.injectedBq / 1e6).toFixed(0)} MBq)`;
             } else suvNote = `Sem dados para SUV (unidades ${pet.units || '?'}): valores em bruto`;
           }
-          secVol = vol;
+          if (req.slot === 'postop') postVol = vol;
+          else secVol = vol;
           info = {
             modality: sel[0].modality, description: sel[0].seriesDescription, frameOfReferenceUID: sel[0].ref?.frameOfReferenceUID ?? '',
             dims: vol.dims, spacing: vol.spacing, suv, suvNote,
           };
-        } else if (!newDoses.length) throw new Error(warnings[0] ?? 'Nenhuma imagem ou RTDOSE encontrado (a série principal é ignorada).');
+        } else if (!newDoses.length || req.slot === 'postop') throw new Error(warnings[0] ?? 'Nenhuma imagem ou RTDOSE encontrado (a série principal é ignorada).');
         post({
           id: req.id, type: 'secondary', series, selected, info, warnings: [...new Set(warnings)].slice(0, 3),
           doses: doses.map((d, index) => ({ index, description: d.description, frameOfReferenceUID: d.frameOfReferenceUID, maxDose: d.maxDose, units: d.units, type: d.type, summation: d.summation, dims: [d.cols, d.rows, d.frames] })),
@@ -250,15 +253,17 @@ ctx.onmessage = async (ev: MessageEvent<WorkerRequest>) => {
         break;
       }
       case 'register': {
-        if (!secVol) throw new Error('Carregue primeiro a 2.ª série.');
-        const r = registerRigid(req.primary, secVol, req.autoInit ? initialParams(req.primary, secVol, false) : req.init, progress);
+        const sv = req.slot === 'postop' ? postVol : secVol;
+        if (!sv) throw new Error('Carregue primeiro a 2.ª série.');
+        const r = registerRigid(req.primary, sv, req.autoInit ? initialParams(req.primary, sv, false) : req.init, progress);
         post({ id: req.id, type: 'registered', params: r.params, nmi: r.nmi, nmiStart: r.nmiStart });
         break;
       }
       case 'resample': {
-        if (!secVol) throw new Error('Sem 2.ª série.');
+        const sv = req.slot === 'postop' ? postVol : secVol;
+        if (!sv) throw new Error('Sem 2.ª série.');
         progress('A reamostrar a 2.ª série…');
-        const data = resampleToGrid(secVol, req, paramsToTransform(req.params, req.center));
+        const data = resampleToGrid(sv, req, paramsToTransform(req.params, req.center));
         post({ id: req.id, type: 'resampled', data, ...rangeOf(data) }, [data.buffer]);
         break;
       }
