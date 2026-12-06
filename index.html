@@ -268,6 +268,11 @@
               <label>tz <input type="number" id="fu-tz" step="0.5" value="0" /></label>
             </div>
             <div class="row"><button class="btn" id="fu-register">Registo automático</button><button class="btn" id="fu-reset">Repor (DICOM)</button></div>
+            <div class="row small">
+              <button class="btn" id="fu-deform" title="Depois do rígido: corrige diferenças de posição do pescoço, mandíbula e língua entre exames">Registo deformável</button>
+              <label class="chk"><input type="checkbox" id="fu-deform-on" checked disabled /> aplicar</label>
+            </div>
+            <p id="fu-deform-info" class="muted small"></p>
             <div id="fu-reg-info" class="small muted"></div>
           </details>
           <div class="grid2">

@@ -49,7 +49,9 @@ export type WorkerRequest =
   /** TAC/angio-TC da perna: lê e analisa o perónio (não fica guardada) */
   | { id: number; type: 'leg'; files: ArrayBuffer[]; side?: import('../core/fibulaCT').LegSide; excludeSeries?: string }
   | { id: number; type: 'register'; primary: Volume; init: import('../core/fusion').RigidParams; autoInit?: boolean; slot?: 'postop' }
-  | ({ id: number; type: 'resample'; params: import('../core/fusion').RigidParams; center: Volume['origin']; slot?: 'postop' } & Grid)
+  | ({ id: number; type: 'resample'; params: import('../core/fusion').RigidParams; center: Volume['origin']; slot?: 'postop'; deformable?: boolean } & Grid)
+  /** registo deformável da 2.ª série (depois do rígido); o campo fica guardado no worker */
+  | { id: number; type: 'deform'; primary: Volume; params: import('../core/fusion').RigidParams; center: Volume['origin'] }
   | ({ id: number; type: 'doseGrid'; index: number; params?: import('../core/fusion').RigidParams; center?: Volume['origin'] } & Grid);
 
 export type WorkerResponse =
@@ -80,6 +82,7 @@ export type WorkerResponse =
       warnings: string[];
     }
   | { id: number; type: 'leg'; result: import('../core/fibulaCT').LegFibulaResult; description: string }
+  | { id: number; type: 'deformed'; simBefore: number; simAfter: number; maxDispMm: number; meanDispMm: number }
   | { id: number; type: 'registered'; params: import('../core/fusion').RigidParams; nmi: number; nmiStart: number }
   | { id: number; type: 'resampled'; data: Float32Array; lo: number; hi: number; max: number }
   | { id: number; type: 'aiInput'; input: Float32Array; grid: import('../ai/preprocess').ModelGrid; fromOriginal: boolean };

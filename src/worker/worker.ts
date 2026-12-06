@@ -1,4 +1,5 @@
 /// <reference lib="webworker" />
+import { registerDeformable, resampleDeformed } from '../core/deformable';
 import { analyzeLegCT } from '../core/fibulaCT';
 import { buildVolumeFromSlices, makeSeriesSampler, parseDicomSlice, seriesRefs, summarizeSeries, type DicomSlice, type SeriesSampler } from '../core/dicom';
 import { makeModelGrid, sampleToGrid, volumeSampler } from '../ai/preprocess';
@@ -33,6 +34,8 @@ let seriesSlices: DicomSlice[] | null = null;
 let secVol: Volume | null = null;
 /** TAC pós-operatória (controlo de qualidade), independente da 2.ª série da fusão */
 let postVol: Volume | null = null;
+/** campo do registo deformável da 2.ª série (fusão) */
+let secField: import('../core/deformable').DeformField | null = null;
 let doses: RTDose[] = [];
 
 /** processos de cálculo auxiliares (um por núcleo, menos este) */
@@ -241,7 +244,10 @@ ctx.onmessage = async (ev: MessageEvent<WorkerRequest>) => {
             } else suvNote = `Sem dados para SUV (unidades ${pet.units || '?'}): valores em bruto`;
           }
           if (req.slot === 'postop') postVol = vol;
-          else secVol = vol;
+          else {
+            secVol = vol;
+            secField = null;
+          }
           info = {
             modality: sel[0].modality, description: sel[0].seriesDescription, frameOfReferenceUID: sel[0].ref?.frameOfReferenceUID ?? '',
             dims: vol.dims, spacing: vol.spacing, suv, suvNote,
@@ -286,8 +292,16 @@ ctx.onmessage = async (ev: MessageEvent<WorkerRequest>) => {
         const sv = req.slot === 'postop' ? postVol : secVol;
         if (!sv) throw new Error('Sem 2.ª série.');
         progress('A reamostrar a 2.ª série…');
-        const data = resampleToGrid(sv, req, paramsToTransform(req.params, req.center));
+        const T = paramsToTransform(req.params, req.center);
+        const data = req.deformable && secField && req.slot !== 'postop' ? resampleDeformed(sv, req, T, secField) : resampleToGrid(sv, req, T);
         post({ id: req.id, type: 'resampled', data, ...rangeOf(data) }, [data.buffer]);
+        break;
+      }
+      case 'deform': {
+        if (!secVol) throw new Error('Carregue primeiro a 2.ª série.');
+        const r = registerDeformable(req.primary, secVol, paramsToTransform(req.params, req.center), { progress });
+        secField = r.field;
+        post({ id: req.id, type: 'deformed', simBefore: r.simBefore, simAfter: r.simAfter, maxDispMm: r.maxDispMm, meanDispMm: r.meanDispMm });
         break;
       }
       case 'doseGrid': {

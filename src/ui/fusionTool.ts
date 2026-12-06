@@ -51,11 +51,14 @@ export class FusionTool {
     for (const k of PKEYS)
       ($(k) as HTMLInputElement).oninput = () => {
         this.params = PKEYS.map((x) => Number(($(x) as HTMLInputElement).value) || 0) as RigidParams;
+        this.invalidateDeform();
         clearTimeout(this.timer);
         this.timer = window.setTimeout(() => this.resample(), 350);
       };
     for (const id of ['fu-alpha', 'fu-cmap', 'fu-lo', 'fu-hi', 'fu-dose-alpha', 'fu-dose-min', 'fu-dose-show']) $(id).addEventListener('input', () => this.d.render());
     $('fu-pet-seg').onclick = () => this.petSegment();
+    $('fu-deform').onclick = () => this.deform().catch((e) => this.d.toast(e.message));
+    $('fu-deform-on').addEventListener('change', () => void this.resample());
     $('fu-dose-sel').onchange = () => this.showDose().catch((e) => this.d.toast(e.message));
     $('fu-dose-iso').onclick = () => this.isodose();
     $('fu-dvh-struct').onchange = () => this.drawDVH();
@@ -97,8 +100,17 @@ export class FusionTool {
     }
   }
 
+  private invalidateDeform() {
+    this.deformed = false;
+    const cb = document.getElementById('fu-deform-on') as HTMLInputElement | null;
+    if (cb) cb.disabled = true;
+    const inf = document.getElementById('fu-deform-info');
+    if (inf) inf.textContent = '';
+  }
+
   private setParams(p: RigidParams) {
     this.params = p;
+    this.invalidateDeform();
     PKEYS.forEach((k, i) => (($(k) as HTMLInputElement).value = p[i].toFixed(i < 3 ? 1 : 1)));
   }
 
@@ -113,10 +125,28 @@ export class FusionTool {
     await this.resample();
   }
 
+  /** campo deformável calculado para os parâmetros rígidos atuais */
+  private deformed = false;
+
+  async deform() {
+    const v = this.d.volume();
+    if (!v || !this.info) throw new Error('Carregue e alinhe primeiro a 2.ª série.');
+    const primary = { ...v, data: v.data.slice() };
+    const r = await this.d.worker({ type: 'deform', primary, params: this.params, center: volumeCenter(v) }, [primary.data.buffer], 'Registo deformável…');
+    this.deformed = true;
+    const cb = $('fu-deform-on') as HTMLInputElement;
+    cb.disabled = false;
+    cb.checked = true;
+    $('fu-deform-info').innerHTML = `Semelhança local ${fmt(r.simBefore, 2)} → ${fmt(r.simAfter, 2)} · deslocamento médio ${fmt(r.meanDispMm, 1)} mm, máx. ${fmt(r.maxDispMm, 1)} mm. Confirme nas vistas 2D; zonas operadas ou com tumor novo não devem ser «corrigidas».`;
+    this.d.log(`Registo deformável ${this.info.modality}→TAC: deslocamento médio ${fmt(r.meanDispMm, 1)} mm (máx. ${fmt(r.maxDispMm, 1)} mm)`);
+    await this.resample();
+  }
+
   private async resample() {
     const v = this.d.volume();
     if (!v || !this.info) return;
-    const r = await this.d.worker({ type: 'resample', params: this.params, center: volumeCenter(v), dims: v.dims, spacing: v.spacing, origin: v.origin }, [], 'A reamostrar a 2.ª série…');
+    const deformable = this.deformed && ($('fu-deform-on') as HTMLInputElement).checked;
+    const r = await this.d.worker({ type: 'resample', params: this.params, center: volumeCenter(v), dims: v.dims, spacing: v.spacing, origin: v.origin, deformable }, [], 'A reamostrar a 2.ª série…');
     this.sec = { data: r.data, lo: r.lo, hi: r.hi, max: r.max };
     const pet = this.info.modality === 'PT';
     ($('fu-lo') as HTMLInputElement).value = String(pet ? 0 : Math.round(r.lo));
@@ -289,6 +319,7 @@ export class FusionTool {
     this.dose = null;
     this.doseList = [];
     this.stats = [];
+    this.invalidateDeform();
     this.d.viewer.clearCustom('dose-');
     for (const id of ['fu-info', 'fu-reg-info', 'fu-pet-out', 'fu-dose-info', 'fu-dose-table', 'fu-dvh']) $(id).innerHTML = '';
     $('fu-pet').classList.add('hidden');
