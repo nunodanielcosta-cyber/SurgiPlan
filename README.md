@@ -273,6 +273,20 @@ Cartões em **Bloco & doente** (código em `src/core/rtBed.ts`, `validation.ts`,
 - **Validação com contornos de referência** — abre um NIfTI de etiquetas feito por um especialista na mesma TAC (+ nomes em ITK-SNAP/JSON/CSV), emparelha as etiquetas com as estruturas (nome ou sobreposição) e mede Dice, HD95, distância média de superfície, diferença de volume e desvio do centroide; acumula por estrutura ao longo dos casos e exporta CSV. A concordância do T e da prótese continua no registo de desfechos da laringe.
 - **Laringe — planeado vs real** — com a TAC pós-operatória (cartão «Resultado pós-operatório»): percentagem da cartilagem planeada que foi removida, cartilagem remanescente ou removida fora do plano, posição da prótese fonatória em relação à punção planeada e comprimento medido; um botão preenche o registo de desfechos.
 
+### Resgate, maxilectomia, CTV adjuvante, seguimento e assistente de caso
+
+Código em `src/core/salvage.ts`, `maxillectomy.ts`, `fibulaImplants.ts`, `neckPostop.ts`, `rtAdjuvant.ts`, `followUp.ts`, `registryCrypto.ts`; interface em `src/ui/headNeck4Tool.ts`:
+
+- **Assistente de caso** (topo de Oncologia) — escolhe-se o tipo de caso (cavidade oral, orofaringe, laringe, tiroide, parótida, seios/maxila, base do crânio, pele, recidiva/resgate) e aparecem os passos pela ordem; cada passo abre o separador e o cartão certos. Opção para mostrar só os cartões desse caso.
+- **Recidiva e cirurgia de resgate** — graus de contacto do tumor à volta de cada carótida, corte a corte (< 180°, 180–270°, ≥ 270° = encarceramento) e extensão ≥ 180°; plano pré-vertebral; distância à base do crânio; crescimento e tempo de duplicação face ao exame anterior; ressecabilidade e indicação para teste de oclusão da carótida.
+- **Maxilectomia e órbita** (Reconstrução) — classe de Brown (I–VI, a–d) do defeito simulado, palato removido por lado, área do pavimento da órbita (> 2 cm² → reconstrução rígida), reconstrução recomendada e decisão de preservar/exenterar a órbita.
+- **Implantes na fíbula planeada** (cartão dos implantes) — posições ao longo dos segmentos, longe das osteotomias, com o desnível até à crista original: aconselha fíbula mais alta, «double-barrel» ou distração.
+- **Retalho livre** — a folga do pedículo na tabela usa o mesmo trajeto da linha 3D; os vasos recetores são ordenados preferindo ramos da carótida externa e as veias jugular externa ou o tronco tirolinguofacial (no pescoço irradiado, vasos fora do campo).
+- **Volumes para radioterapia adjuvante** (Bloco) — CTV do leito (60 Gy; 66 Gy com margem próxima/positiva ou ENE), níveis esvaziados (60 Gy se pN+, 54 Gy se pN0) e eletivos (54 Gy), sem sobreposição; gravados como estruturas e exportados em RTSTRUCT.
+- **Esvaziamento real vs planeado** (Bloco) — com a TAC pós-operatória: gordura removida por nível (esvaziado/parcial/intacto), estruturas preservadas (jugular, ECM, submandibular), concordância com o plano; preenche o registo, onde os gânglios da peça por nível («IIa 1/12; III 0/8») dão a taxa de metástase por nível.
+- **Seguimento** (Bloco) — calendário de consultas, PET-TC, imagem, TSH e TAC de tórax (fumadores) a partir do fim do tratamento; guarda os gânglios e o volume do tumor de cada exame por código e compara com o anterior (novo, aumentou, diminuiu, desapareceu).
+- **Registo cifrado** — exporta resultados e seguimento num ficheiro `.spreg` cifrado com senha (AES-GCM 256, PBKDF2) e importa juntando sem duplicados, para reunir casos de vários computadores sem servidor.
+
 ### Reconstrução
 
 - **Análise do defeito** das ressecções simuladas: volume, pele (área e dimensões), forro mucoso, osso (comprimento

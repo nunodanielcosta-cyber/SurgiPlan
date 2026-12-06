@@ -204,6 +204,16 @@
           <div id="structs"></div>
         </section>
 
+        <section class="card" data-tab="oncologia" id="ca-card">
+          <h2>Assistente de caso</h2>
+          <p class="muted small">Escolha o tipo de caso: aparecem os passos pela ordem (análise → TNM → esvaziamento → reconstrução → via aérea → relatório → seguimento), cada um leva ao seu cartão.</p>
+          <div class="row">
+            <select id="ca-kind"><option value="">— tipo de caso —</option></select>
+            <label class="small"><input type="checkbox" id="ca-only" /> Mostrar só os cartões deste caso</label>
+          </div>
+          <ol id="ca-steps" class="small"></ol>
+        </section>
+
         <section class="card" data-tab="oncologia">
           <h2>Via aérea e traqueotomia</h2>
           <p class="muted small">Medidas da TAC para a anestesia e o planeamento de traqueotomia/cricotirotomia: área mínima e estreitamento, subglote, membrana cricotiroideia, profundidade pele–traqueia, istmo da tiroide, tronco braquiocefálico alto, distância tumor–via aérea. Use a IA antes (ossos e vasos, craniofacial, grandes vasos, clavículas) para obter os marcos.</p>
@@ -457,6 +467,17 @@
             <div id="tb-report"></div>
           </details>
         </section>
+        <section class="card" data-tab="oncologia" id="sv-card">
+          <h2>Recidiva e cirurgia de resgate</h2>
+          <p class="muted small">Graus de envolvimento da carótida corte a corte, plano pré-vertebral, base do crânio e crescimento face ao exame anterior (estrutura «Tumor … anterior» ou volume indicado): ressecabilidade, teste de oclusão e margens de resgate.</p>
+          <div class="row">
+            <label class="small">Volume anterior (ml) <input type="number" id="sv-prev" step="0.1" min="0" style="width:5em" /></label>
+            <label class="small">Intervalo (dias) <input type="number" id="sv-days" min="1" style="width:5em" /></label>
+            <label class="small"><input type="checkbox" id="sv-rt" checked /> Irradiado</label>
+          </div>
+          <button class="btn primary" id="sv-run">Avaliar resgate</button>
+          <div id="sv-report" class="small"></div>
+        </section>
 
         <section class="card" data-tab="oncologia" id="sk-card">
           <h2>Pele, melanoma e glândula submandibular</h2>
@@ -579,6 +600,21 @@
           <div id="ff-report" class="small"></div>
         </section>
 
+        <section class="card" data-tab="reconstrucao" id="mx-card">
+          <h2>Maxilectomia e órbita</h2>
+          <p class="muted small">Classe de Brown do defeito simulado (vertical I–VI, horizontal a–d), reconstrução recomendada, área do pavimento da órbita a reconstruir e decisão de preservar/exenterar a órbita.</p>
+          <div class="row small">
+            <label><input type="checkbox" id="mx-peri" /> Periórbita invadida</label>
+            <label><input type="checkbox" id="mx-muscle" /> Músculos extraoculares</label>
+            <label><input type="checkbox" id="mx-apex" /> Ápex</label>
+            <label><input type="checkbox" id="mx-globe" /> Globo</label>
+            <label><input type="checkbox" id="mx-blind" /> Sem visão</label>
+            <label><input type="checkbox" id="mx-exent" /> Exenteração planeada</label>
+          </div>
+          <button class="btn primary" id="mx-run">Classificar o defeito</button>
+          <div id="mx-report" class="small"></div>
+        </section>
+
         <section class="card" data-tab="reconstrucao" id="mirror-card">
           <h2>Molde em espelho</h2>
           <p class="muted small">Copia o lado saudável para o lado do defeito, com o plano médio-sagital ajustado à anatomia do doente (posição e inclinações). Serve de molde para a fíbula, a placa ou uma reconstrução da órbita/malar.</p>
@@ -616,7 +652,9 @@
           <div class="row">
             <button class="btn primary" id="im-add" data-pick="implant">Colocar implante</button>
             <button class="btn" id="im-del" disabled>Remover</button>
+            <button class="btn" id="im-fibula" title="Implantes ao longo da fíbula já planeada, com o desnível até à crista original">Na fíbula planeada</button>
           </div>
+          <div id="im-fibula-report" class="small"></div>
           <div id="im-table" class="small"></div>
           <div class="row">
             <button class="btn" id="im-guide" disabled>Guia de perfuração</button>
@@ -906,6 +944,49 @@
           </div>
           <div id="bed-report" class="small"></div>
         </section>
+        <section class="card" data-tab="bloco" id="ctv-card">
+          <h2>Volumes para radioterapia adjuvante</h2>
+          <p class="muted small">CTV do leito (60 Gy; 66 Gy se margem próxima/positiva ou ENE), níveis esvaziados (60 Gy se pN+, 54 Gy se pN0) e níveis eletivos não esvaziados (54 Gy), sem sobreposição. Usa o leito marcado acima e o esvaziamento proposto (Oncologia). Gravados como estruturas, saem no RTSTRUCT.</p>
+          <div class="row small">
+            <label><input type="checkbox" id="ctv-margin" /> Margem próxima/positiva</label>
+            <label><input type="checkbox" id="ctv-ene" /> ENE</label>
+            <label><input type="checkbox" id="ctv-pn-d" /> pN+ direito</label>
+            <label><input type="checkbox" id="ctv-pn-e" /> pN+ esquerdo</label>
+            <label><input type="checkbox" id="ctv-contra" /> Eletivo contralateral (II–IV)</label>
+          </div>
+          <div class="row">
+            <button class="btn primary" id="ctv-run">Propor CTV</button>
+            <button class="btn" id="ctv-save" disabled>Gravar como estruturas</button>
+          </div>
+          <div id="ctv-report" class="small"></div>
+        </section>
+
+        <section class="card" data-tab="bloco" id="ndpo-card">
+          <h2>Esvaziamento real vs planeado</h2>
+          <p class="muted small">Com a TAC pós-operatória aberta (cartão «Plano vs TAC pós-operatória»): que níveis perderam a gordura (esvaziados), que estruturas ficaram (jugular, ECM, submandibular) e concordância com o esvaziamento proposto. Leve o resultado para o registo e acrescente os gânglios da peça por nível.</p>
+          <div class="row">
+            <button class="btn primary" id="ndpo-run">Comparar esvaziamento</button>
+            <button class="btn" id="ndpo-reg" disabled>Para o registo</button>
+          </div>
+          <div id="ndpo-report" class="small"></div>
+        </section>
+
+        <section class="card" data-tab="bloco" id="fu-card">
+          <h2>Seguimento</h2>
+          <p class="muted small">Calendário de consultas e imagem a partir do fim do tratamento e comparação automática com o exame anterior do mesmo código (gânglios detetados e volume do tumor/leito).</p>
+          <div class="row small">
+            <label>Código <input id="fu-code" style="width:7em" /></label>
+            <label>Fim do tratamento <input type="date" id="fu-date" /></label>
+          </div>
+          <div class="row small">
+            <label><input type="checkbox" id="fu-rt" checked /> Radioterapia</label>
+            <label><input type="checkbox" id="fu-smoker" /> Fumador</label>
+            <button class="btn" id="fu-run">Calendário</button>
+            <button class="btn primary" id="fu-save">Guardar este exame</button>
+            <button class="btn" id="fu-compare">Comparar com o anterior</button>
+          </div>
+          <div id="fu-report" class="small"></div>
+        </section>
 
         <section class="card" data-tab="bloco" id="val-card">
           <h2>Validação com contornos de referência</h2>
@@ -940,6 +1021,11 @@
           <div class="row">
             <button class="btn primary" id="out-save">Guardar registo</button>
             <button class="btn" id="out-csv">Exportar CSV</button>
+          </div>
+          <div class="row small">
+            <label>Senha <input type="password" id="out-pass" autocomplete="new-password" style="width:9em" /></label>
+            <button class="btn" id="out-export">Exportar cifrado</button>
+            <label class="btn">Importar cifrado<input type="file" id="out-import" accept=".spreg" hidden /></label>
           </div>
           <div id="out-stats" class="small"></div>
         </section>

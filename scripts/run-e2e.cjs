@@ -21,6 +21,7 @@ const TESTS = [
   ['e2e-larynx', [out]],
   ['e2e-regions', [out]],
   ['e2e-head-neck', [out]],
+  ['e2e-head-neck-4', [out]],
   ['e2e-recon', [out]],
   ['e2e-or', [out]],
   ['e2e-realism', ['fantoma', out]],

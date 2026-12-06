@@ -35,6 +35,7 @@ export function neckPlannedVsActual(inp: {
 }): { levels: LevelCheck[]; structures: StructCheck[]; agreementPct: number; lines: string[] } {
   const vx = inp.grid.spacing[0] * inp.grid.spacing[1] * inp.grid.spacing[2];
   const levels: LevelCheck[] = [];
+  const noFat: string[] = [];
   for (const [key, vox] of inp.levels) {
     let fat = 0, gone = 0;
     for (const i of vox) {
@@ -42,7 +43,10 @@ export function neckPlannedVsActual(inp: {
       fat++;
       if (!isFat(inp.post[i])) gone++;
     }
-    if (fat < 20) continue;
+    if (fat < 20) {
+      noFat.push(key);
+      continue;
+    }
     const pct = Math.round((100 * gone) / fat);
     const status: LevelCheck['status'] = pct >= 50 ? 'esvaziado' : pct >= 20 ? 'parcial' : 'intacto';
     const planned = inp.planned.includes(key);
@@ -64,6 +68,7 @@ export function neckPlannedVsActual(inp: {
   lines.push(`Concordância nível a nível: ${agree} % (${levels.length} níveis).`);
   if (missed.length) lines.push('Planeados mas não (totalmente) esvaziados: ' + missed.map((l) => `${l.key} (${l.removedPct} %)`).join(', ') + '.');
   if (extra.length) lines.push('Esvaziados sem estar no plano: ' + extra.map((l) => l.key).join(', ') + '.');
+  if (noFat.length) lines.push('Sem gordura suficiente na TAC pré para avaliar: ' + noFat.join(', ') + ' (confirme na peça).');
   const lost = structures.filter((s) => !s.preserved);
   if (lost.length) lines.push('Não encontradas na TAC pós-operatória (sacrificadas?): ' + lost.map((s) => s.name).join(', ') + '.');
   return { levels, structures, agreementPct: agree, lines };

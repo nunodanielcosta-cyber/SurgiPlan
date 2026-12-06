@@ -626,3 +626,6 @@ ul.ck.lx-crit li.ck-warn { border-color: rgba(239, 68, 68, 0.35); }
 .lx-steps { padding-left: 18px; margin: 6px 0; }
 .lx-steps li { margin-bottom: 3px; }
 td.warnc { color: var(--warn); }
+.case-hidden{display:none !important}
+.ca-step{cursor:pointer;text-decoration:underline dotted}
+.ca-flash{outline:2px solid var(--accent,#3b82f6);outline-offset:2px;transition:outline-color 1s}

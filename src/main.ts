@@ -25,6 +25,7 @@ import { LarynxTool } from './ui/larynxTool';
 import { RegionsTool } from './ui/regionsTool';
 import { QualityTool } from './ui/qualityTool';
 import { HeadNeckTool } from './ui/headNeckTool';
+import { HeadNeck4Tool } from './ui/headNeck4Tool';
 import { OncologyTool } from './ui/oncologyTool';
 import { ReconTool } from './ui/reconTool';
 import { HospitalTool } from './ui/hospitalTool';
@@ -42,7 +43,7 @@ import { VoiceControl } from './ui/voiceControl';
 import { planMetrics } from './core/planCompare';
 import { ImageImport, isImageFile } from './ui/imageImport';
 import { adaptSegParams } from './core/imageStack';
-import { getCaseKind, initShell, setCase, setDone, setModeHint, showTab } from './ui/shell';
+import { getCaseKind, initShell, revealElement, setCase, setDone, setModeHint, showTab } from './ui/shell';
 import { buildVolumeFromSlices } from './core/dicom';
 import type { SeriesRefs } from './core/dicom';
 import { labelAt as aiLabelAt, type ModelGrid } from './ai/preprocess';
@@ -548,7 +549,7 @@ const hospitalTool = new HospitalTool({
   },
   planLog: () => [
     ...state.notes,
-    ...[checklistTool.summary(), larynxTool.summary(), regionsTool.summary(), headNeckTool.summary(), qualityTool.summary(), fusionTool.summary(), implantTool.summary(), postopTool.summary(), compareTool.summary()].filter(Boolean),
+    ...[checklistTool.summary(), larynxTool.summary(), regionsTool.summary(), headNeckTool.summary(), headNeck4Tool.summary(), qualityTool.summary(), fusionTool.summary(), implantTool.summary(), postopTool.summary(), compareTool.summary()].filter(Boolean),
     ...state.history.filter((h) => !h.undone).map((h) => h.text),
   ],
   structVolume: (id) => structVolumeCm3(id),
@@ -801,6 +802,28 @@ const headNeckTool = new HeadNeckTool({
   log: logNote,
   busy: (on, msg) => setBusy(on ? 1 : -1, msg),
   goTo: goToLPS,
+});
+const headNeck4Tool = new HeadNeck4Tool({
+  volume: () => state.volume,
+  labels: () => state.labels,
+  structs: () => state.structs,
+  depth: () => state.depth,
+  names: () => new Map(state.structDefs.map((d) => [d.id, d.name])),
+  midX: () => state.midX,
+  activeDiffs: () => state.history.filter((h) => !h.undone).map((h) => h.diff),
+  neck: () => headNeckTool.neck,
+  bed: () => qualityTool.bed,
+  postOnGrid: () => postopTool.postOnGrid(),
+  fibula: () => (fibulaTool.plan ? { joints: fibulaTool.plan.joints, radiusMm: (Number(($('fb-diam') as HTMLInputElement).value) || 14) / 2 } : null),
+  implants: () => ({ list: implantTool.serialize(), restore: (l) => implantTool.restore(l) }),
+  nodes: () => lnCandidates.filter((x) => x.status === 'confirmada' || x.c.suspicious).map((x) => ({ center: x.c.center, shortAxisMm: x.c.shortAxisMm, volumeMm3: x.c.volumeMm3, level: `${x.c.level} ${x.c.side}` })),
+  prefillRegistry: (v) => headNeckTool.prefill('esvaziamento cervical', v),
+  registryChanged: () => headNeckTool.renderStats(),
+  addStructure: (n, v, o) => addStructure(n, v, o),
+  reveal: (el) => revealElement(el),
+  toast: (m, ok) => toast(m, ok),
+  log: logNote,
+  busy: (on, msg) => setBusy(on ? 1 : -1, msg),
 });
 let boneHiddenBefore: Map<number, boolean> | null = null;
 function hideBoneLayers(hide: boolean) {
@@ -1136,6 +1159,7 @@ async function runSegmentation() {
     larynxTool.reset();
     regionsTool.reset();
     headNeckTool.reset();
+    headNeck4Tool.reset();
     qualityTool.reset();
   } catch (e) {
     toast(`Erro na segmentação: ${(e as Error).message}`);
@@ -2601,7 +2625,7 @@ renderLog();
 setMode('navigate');
 
 // API mínima para testes automáticos
-(window as any).surgiplan = { aiTool, state, viewer, loadPhantom, applyTool, setMode, undo, raymarch, editCtx, slicePick, flapTool, fibulaTool, oncologyTool, addStructure, reconTool, orTool, fusionTool, mirrorTool, implantTool, panoTool, postopTool, compareTool, voice, mandibleTool, buildPlan, openPlan, checklistTool, palette, larynxTool, regionsTool, qualityTool, headNeckTool };
+(window as any).surgiplan = { aiTool, state, viewer, loadPhantom, applyTool, setMode, undo, raymarch, editCtx, slicePick, flapTool, fibulaTool, oncologyTool, addStructure, reconTool, orTool, fusionTool, mirrorTool, implantTool, panoTool, postopTool, compareTool, voice, mandibleTool, buildPlan, openPlan, checklistTool, palette, larynxTool, regionsTool, qualityTool, headNeckTool, headNeck4Tool };
 
 // arranque automático com o fantoma (?demo)
 if (new URLSearchParams(location.search).has('demo')) loadPhantom().catch((e) => toast(e.message));

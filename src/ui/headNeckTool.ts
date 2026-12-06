@@ -496,7 +496,18 @@ table{border-collapse:collapse;width:100%}td{border-bottom:1px solid #ddd;paddin
     this.renderStats();
   }
 
-  private renderStats() {
+  /** preenche o registo a partir de outra análise (ex.: esvaziamento real na TAC pós-operatória) */
+  prefill(region: OutcomeRegion, values: Record<string, string | boolean>) {
+    this.suggestRegion(region);
+    for (const el of $('out-fields').querySelectorAll<HTMLInputElement | HTMLSelectElement>('[data-out]')) {
+      const v = values[el.dataset.out!];
+      if (v === undefined) continue;
+      if (el instanceof HTMLInputElement && el.type === 'checkbox') el.checked = !!v;
+      else el.value = String(v);
+    }
+  }
+
+  renderStats() {
     const rows = loadOutcomes();
     const s = outcomeStats(rows);
     $('out-stats').innerHTML = rows.length ? `<p class="ck-h">Estatísticas</p>${ul(s.lines)}` : '<p class="muted small">Sem registos.</p>';
