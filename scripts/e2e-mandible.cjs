@@ -6,6 +6,8 @@ const out = process.argv[2];
   const browser = await chromium.launch({ args: ['--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader'] });
   const context = await browser.newContext({ viewport: { width: 1600, height: 950 }, acceptDownloads: true });
   const page = await context.newPage();
+  // o WebGL por software dos servidores de CI é lento: navegação e capturas com mais margem
+  page.setDefaultTimeout(120000);
   const errors = [];
   page.on('pageerror', (e) => errors.push(e.message));
   page.on('console', (m) => { if (m.type() === 'error') errors.push(m.text()); });
