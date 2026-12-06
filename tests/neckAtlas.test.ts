@@ -29,7 +29,7 @@ describe('modelo anatómico do pescoço no fantoma', () => {
   const S = (id: string) => m.structures.find((s) => s.id === id)!;
   it('encontra os marcos ósseos, cartilagíneos, da coluna, pele e traqueia', () => {
     const L = (k: string) => m.landmarks.find((l) => l.key === k)!;
-    console.log(m.landmarks.map((l) => `${l.key}:${l.pos ? l.pos.map((x) => x.toFixed(0)).join(',') : '—'}`).join(' '), 'LOO', m.looMeanMm?.toFixed(1), m.looMaxMm?.toFixed(1));
+    console.log(m.landmarks.map((l) => `${l.key}:${l.pos ? l.pos.map((x) => x.toFixed(0)).join(',') : '—'}${l.looMm !== undefined ? '(' + l.looMm.toFixed(0) + ')' : ''}`).join(' '), 'LOO', m.looMeanMm?.toFixed(1), m.looMaxMm?.toFixed(1));
     expect(d(L('Me').pos!, [0, -80, -57.5])).toBeLessThan(4);
     expect(d(L('GoR').pos!, [-46, -22, -49])).toBeLessThan(8);
     expect(d(L('Hy').pos!, [0, -42, -78])).toBeLessThan(3);

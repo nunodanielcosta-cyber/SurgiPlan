@@ -335,6 +335,33 @@ Código em `src/core/salvage.ts`, `maxillectomy.ts`, `fibulaImplants.ts`, `neckP
 - **Tampas nos planos de corte** — a superfície cortada de cada estrutura opaca aparece preenchida com a sua cor
   (técnica de stencil), em vez de oca; desliga-se no cartão «Planos de corte».
 
+### Modelo anatómico do pescoço (etapa «Modelo»)
+
+Lógica complementar à segmentação: um **atlas anatómico de referência** do pescoço (adulto médio: nervos vago,
+recorrentes, laríngeos superiores, hipoglosso, acessório, marginal da mandíbula, grande auricular, frénico, simpático,
+lingual, ansa cervical, plexo braquial; carótidas e ramos, vertebrais, jugulares e veias tributárias; ECM, digástrico,
+omo-hioideu, infra-hioideus, escalenos, milo-hioideu; tiroide, paratiroides, submandibulares, parótidas; hioide,
+cartilagens e esófago) é **ajustado ao doente** (`src/core/neckAtlas.ts`):
+
+1. **Marcos na TAC** — mento e gónios (mandíbula segmentada), hioide, incisura tiroideia, cricoide, face anterior da
+   coluna em 4 níveis, pele anterior/lateral, lúmen traqueal e incisura jugular. Cada marco pode ser corrigido à mão
+   (cursor das vistas 2D → «usar cursor»). Deformação por *thin-plate spline*.
+2. **A imagem manda** — as estruturas segmentadas do doente (carótidas, jugulares, ECM, tiroide, glândulas,
+   cartilagens, esófago) substituem as do atlas e entram como âncoras adicionais.
+3. **Relações anatómicas** — as estruturas invisíveis na TAC são colocadas a partir das visíveis: vago atrás, entre a
+   carótida e a jugular; recorrente no sulco traqueoesofágico (pelo lúmen traqueal); paratiroides atrás do lobo da
+   tiroide; marginal sob o bordo da mandíbula; acessório e grande auricular pelo bordo posterior do ECM; hipoglosso a
+   cruzar a carótida acima da bifurcação; ramos da carótida externa a partir dela; estruturas superficiais (jugular
+   externa/anterior, grande auricular) à profundidade típica sob a pele; nada fica dentro de osso ou ar.
+4. **Tumor** — estruturas que o atravessam são deslocadas para a sua superfície (ou só assinaladas como possível
+   invasão); distância ao tumor por estrutura.
+5. **Incerteza** — cada estrutura inferida mostra ± mm (auréola no 3D): fixa para as colocadas por relação, crescente
+   com a distância às âncoras para as do atlas; erro de ancoragem por validação cruzada nos marcos.
+
+Camada à parte (não altera o exame nem as outras etapas). As estruturas críticas inferidas podem ser convertidas em
+estruturas do plano (alertas, exportação RTSTRUCT/SEG). **São estimativas**: confirmar com neuromonitorização,
+Doppler e identificação cirúrgica.
+
 ### Reconstrução
 
 - **Análise do defeito** das ressecções simuladas: volume, pele (área e dimensões), forro mucoso, osso (comprimento
@@ -472,6 +499,7 @@ src/core/jpegExtended.ts  descodificador JPEG 8/12 bits (Baseline/Extended)
 src/core/fibulaCT.ts      fíbula e perfurantes na TAC da perna
 src/core/engrave.ts       fonte de traços para gravar texto nos guias
 src/core/cleanup.ts       limpeza das estruturas (ilhas e buracos)
+src/core/neckAtlas.ts     modelo anatómico do pescoço: atlas, marcos, thin-plate spline, relações, incerteza
 src/core/symmetry.ts      plano médio-sagital ajustado e molde em espelho
 src/core/panoramic.ts     arcada e reformatação panorâmica da mandíbula
 src/core/implant.ts       implantes: eixo, verificações, guia de perfuração
@@ -524,4 +552,8 @@ que um corte expõe sempre os planos reais da imagem do doente.
 - Retalhos locais: modelo 2D no plano tangente (válido para retalhos pequenos em zonas pouco curvas); a curva J,
   as RSTL e o descolamento usam parâmetros médios (não medidos no doente) e não considera espessura nem perfusão —
   serve para **comparar desenhos**, não para prever necrose. Faltam retalhos regionais grandes (ex.: cervicofacial).
+- Modelo anatómico: o atlas é uma referência média construída a partir de relações anatómicas descritas (não de um
+  doente real); as variantes (recorrente não recorrente, trajeto do marginal, paratiroides inferiores) não são
+  previstas. Sem estruturas segmentadas a ancorá-lo a incerteza é grande. Falta validação em TAC reais com estruturas
+  anotadas (erro em mm por estrutura).
 - Tampas dos cortes: não aparecem no modo cinemático (path tracing), que já mostra o volume cortado cheio.

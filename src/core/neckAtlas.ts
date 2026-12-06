@@ -800,8 +800,18 @@ export function buildNeckModel(inp: ModelInput): NeckModel {
         base.pts = c;
         base.r = c.map(() => def.tube?.r[0] ?? 2);
       } else if (b) {
+        // elipsoide com o volume e as dimensões da estrutura do doente (sólido uniforme: r = √5 · desvio-padrão)
+        const sd: Vec3 = [0, 0, 0];
+        for (const id of b.vox) {
+          const q = sub(G.pos(id), b.c);
+          sd[0] += q[0] ** 2;
+          sd[1] += q[1] ** 2;
+          sd[2] += q[2] ** 2;
+        }
+        const r = sd.map((x) => Math.max(1, Math.sqrt((5 * x) / b.vox.length))) as Vec3;
         base.pts = [b.c];
-        base.r = [def.ellipsoid ? Math.max(...def.ellipsoid.r) : 3];
+        base.r = [Math.max(...r)];
+        base.mesh = ellipsoidMesh(b.c, r);
       }
       base.sigma = (base.pts ?? [0]).map(() => base.sigmaMm);
       structures.push(base);
