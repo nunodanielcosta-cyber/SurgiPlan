@@ -102,7 +102,8 @@ thread. `npm run build` continua a gerar `dist/` completo (WebGPU + multi-thread
 ## Fluxo de trabalho
 
 1. **Dados de imagem** — "Abrir pasta DICOM" (ou arrastar a pasta para a janela 3D). Lê DICOM não comprimido
-   e comprimido (**RLE, JPEG Lossless, JPEG baseline, JPEG-LS, JPEG 2000** — os dois últimos em WebAssembly).
+   e comprimido (**RLE, JPEG Lossless, JPEG baseline, JPEG Extended 12 bits, JPEG-LS, JPEG 2000** — os dois últimos em
+   WebAssembly), em ficheiros de um corte ou **multi-frame** (Enhanced CT/MR, com posição/orientação por frame).
    Qualquer orientação de aquisição (axial, coronal, sagital, gantry tilt) é reamostrada para uma grelha
    isotrópica alinhada com o doente (LPS). Se a pasta tiver várias séries, escolha-a na lista.
 2. **Segmentação por planos** — limiares em HU na TAC (corpo/ar −400, gordura −200…−30, osso ≥ 250, pele 2,5 mm).
@@ -130,7 +131,8 @@ thread. `npm run build` continua a gerar `dist/` completo (WebGPU + multi-thread
    - **Região**: contorno na pele → dissecção por planos (retalho cutâneo, até ao plano ósseo, só osso, composta) ou
      **reconstrução em espelho** do lado contralateral. A região segue a superfície (cada voxel pertence-lhe se o
      ponto de pele mais próximo estiver dentro do contorno).
-   - **Retalho local**: avanço unipediculado, rotação e romboide de Limberg desenhados sobre a pele (tamanho,
+   - **Retalho local**: avanço unipediculado, rotação, romboide de Limberg, **bilobado** (Zitelli), **V-Y** e
+     **nasogeniano** (transposição) desenhados sobre a pele (tamanho,
      proporção, orientação). A pele à volta é simulada como uma rede elástica com as incisões abertas e os bordos
      suturados → pele deformada, animação do movimento e **mapa de tensão** (estiramento %), com métricas
      (tensão nas suturas, p95/p99, encerramento, áreas). Inclui o **encerramento direto fusiforme** (elipse
@@ -308,6 +310,31 @@ Código em `src/core/salvage.ts`, `maxillectomy.ts`, `fibulaImplants.ts`, `neckP
 - As distâncias com limite (margens, anéis, CTV) calculam-se só na caixa útil (resultado idêntico): o CTV adjuvante passou de ≈ 4,3 s para ≈ 0,45 s num volume de 29 M voxels.
 - Resgate, maxilectomia, guia da maxila, níveis cervicais, CTV, esvaziamento real e implantes na fíbula correm num processo em segundo plano (`src/worker/analysis.worker.ts`), sem bloquear a interface; o volume e a TAC pós-operatória ficam em cache nesse processo. Sem workers, correm no processo principal. Os tempos aparecem no painel «Desempenho deste aparelho».
 
+### Acrescentos: retalhos, perna, guias, importação, fusão e dose
+
+- **Retalhos bilobado, V-Y e nasogeniano** — com o mesmo modelo de pele (curva J, RSTL, descolamento). Cada desenho
+  tem os encerramentos diretos que lhe correspondem (defeito do 2.º lobo, haste do Y, área dadora nasogeniana); a
+  tabela de comparação inclui os 7 desenhos e um índice de tensão nas suturas.
+- **Fíbula a partir da TAC da perna** (cartão Fíbula, «TAC da perna») — encontra a tíbia e a fíbula corte a corte,
+  mede o comprimento, o diâmetro (mín/médio/máx; o médio passa a ser usado no planeamento), a parte utilizável
+  (6 cm abaixo da cabeça, 7 cm acima do maléolo) e as **perfurantes** (vasos realçados que saem pelo septo
+  posterolateral) com a distância à cabeça. Verifica se os segmentos planeados cabem e sugere onde começar e a
+  posição da ilha cutânea (`src/core/fibulaCT.ts`).
+- **Numeração gravada nos guias** — os guias da fíbula têm o nº de cada segmento e P/D (proximal/distal) escavados
+  0,8 mm na face superior; os guias mandibulares têm M1, M2… na asa (`src/core/engrave.ts`).
+- **Importar RTSTRUCT e DICOM SEG** (cartão Hospital, ou automaticamente ao abrir a pasta) — contornos de outros
+  sistemas (planeamento de radioterapia, navegação) passam a estruturas com nome e cor; verifica o Frame of
+  Reference (`src/core/dicomImport.ts`).
+- **Registo deformável** (Fusão, depois do rígido) — descritores locais tipo MIND + demons simétrico em 2 resoluções
+  (funciona entre TAC e RM); mostra a semelhança antes/depois e o deslocamento médio/máximo; o campo é usado na
+  sobreposição e na dose (`src/core/deformable.ts`). Confirmar sempre visualmente.
+- **Soma de doses e EQD2** — várias RTDOSE (ex.: tratamento prévio + atual) somadas em dose física ou em EQD2
+  (α/β e nº de frações por plano) para avaliar a reirradiação.
+- **Limpeza automática após a IA** — remove ilhas pequenas (< 30 mm³ ou < 5 % do maior pedaço) e preenche buracos
+  fechados de cada estrutura (`src/core/cleanup.ts`).
+- **Tampas nos planos de corte** — a superfície cortada de cada estrutura opaca aparece preenchida com a sua cor
+  (técnica de stencil), em vez de oca; desliga-se no cartão «Planos de corte».
+
 ### Reconstrução
 
 - **Análise do defeito** das ressecções simuladas: volume, pele (área e dimensões), forro mucoso, osso (comprimento
@@ -413,6 +440,7 @@ Código em `src/core/salvage.ts`, `maxillectomy.ts`, `fibulaImplants.ts`, `neckP
 - **RTDOSE**: importação da dose (grelha, escala, offsets), sobreposição colorida, **isodose 3D**, tabela por
   estrutura (Dmín/média/máx, D2cc, V30–V70) e **DVH** cumulativo; alerta de risco de osteorradionecrose na mandíbula
   (≥ 60 Gy). Se a dose estiver no referencial da 2.ª série (TAC de planeamento), usa o registo calculado.
+- **Registo deformável**, **soma de doses** e **EQD2**: ver «Acrescentos» acima.
 
 ## Arquitetura
 
@@ -437,7 +465,13 @@ src/core/dicomExport.ts   escritor DICOM: SEG e RTSTRUCT
 src/core/dicomweb.ts      cliente DICOMweb (QIDO/WADO/STOW)
 src/core/registration.ts  registo rígido por pontos, FRE/TRE, pose da câmara (DLT, PnP)
 src/core/fusion.ts        registo por informação mútua, reamostragem, SUV e segmentação metabólica
-src/core/rtdose.ts        leitura RTDOSE, dose na grelha da TAC, DVH e estatísticas
+src/core/rtdose.ts        leitura RTDOSE, dose na grelha da TAC, DVH, estatísticas, soma e EQD2
+src/core/deformable.ts    registo deformável (MIND + demons simétrico)
+src/core/dicomImport.ts   importação de RTSTRUCT e DICOM SEG
+src/core/jpegExtended.ts  descodificador JPEG 8/12 bits (Baseline/Extended)
+src/core/fibulaCT.ts      fíbula e perfurantes na TAC da perna
+src/core/engrave.ts       fonte de traços para gravar texto nos guias
+src/core/cleanup.ts       limpeza das estruturas (ilhas e buracos)
 src/core/symmetry.ts      plano médio-sagital ajustado e molde em espelho
 src/core/panoramic.ts     arcada e reformatação panorâmica da mandíbula
 src/core/implant.ts       implantes: eixo, verificações, guia de perfuração
@@ -466,17 +500,22 @@ que um corte expõe sempre os planos reais da imagem do doente.
 
 ## Limitações atuais e próximos passos
 
+- **Calibração com TAC reais**: os limiares e parâmetros novos (fíbula/perfurantes na TAC da perna, registo
+  deformável, limpeza da IA) foram afinados em fantomas sintéticos. Falta validá-los em casos reais anonimizados —
+  `tests/calibration-real.test.ts` corre automaticamente quando se indicam pastas DICOM nas variáveis
+  `SURGIPLAN_LEG_DICOM`, `SURGIPLAN_RT_DICOM` (TAC + RTSTRUCT/SEG) e mostra os valores medidos para comparar.
 - IA: a região é escolhida por intervalo axial (o TotalSegmentator recorta automaticamente com outro modelo); os
-  ficheiros dos modelos têm de ser gerados/fornecidos; sem pós-processamento (ex.: remoção de pequenas ilhas); em CPU,
-  o conjunto completo numa região grande demora dezenas de minutos.
+  ficheiros dos modelos têm de ser gerados/fornecidos; em CPU, o conjunto completo numa região grande demora dezenas
+  de minutos.
 - Adenopatias: deteção por critérios de imagem (não é IA treinada) — sensível a gânglios em contacto com músculos não
   segmentados e a cortes espessos; os níveis são aproximados e dependem dos marcos disponíveis.
-- Mandíbula: a espessura e os furos dos guias são fixos por defeito (3 mm, Ø 1,8 mm); a placa é um gabarito de
-  moldagem (não substitui o desenho do fabricante); não há ainda guia para a fíbula com orientação de pedículo.
-- DICOM JPEG Extended 12 bits (1.2.840.10008.1.2.4.51) e multi-frame ainda não suportados; RTSTRUCT / DICOM SEG
-  exportados mas ainda não importados.
-- Fusão: registo **rígido** apenas (sem deformável — a posição do pescoço/mandíbula entre exames pode diferir);
-  confirmar sempre visualmente. Dose: só grelhas RTDOSE não comprimidas; sem soma de planos nem conversão EQD2.
+- Mandíbula e fíbula: a espessura e os furos dos guias são fixos por defeito (3 mm, Ø 1,8 mm); a placa é um gabarito
+  de moldagem (não substitui o desenho do fabricante). Na TAC da perna, a fíbula é medida como secção equivalente
+  (o planeamento usa o diâmetro médio) e as perfurantes só são detetadas com contraste (angio-TC); confirmar com Doppler.
+- DICOM: JPEG progressivo/aritmético e JPEG a cores não suportados; o JPEG Extended é só em tons de cinzento.
+- Fusão: o registo deformável é regularizado (deslocamento ≤ 20 mm) e pode falhar em grandes alterações anatómicas
+  (pós-operatório extenso); confirmar sempre visualmente. Dose: só grelhas RTDOSE não comprimidas; a EQD2 usa o
+  modelo linear-quadrático sem correção de tempo nem de reparação entre tratamentos.
 - Oncologia/reconstrução: os níveis e trajetos nervosos são aproximações geométricas; o alcance dos retalhos
   pediculados é um modelo simples (pedículo + ilha medidos a partir do pivô) e os valores do catálogo são referências
   da literatura — confirmar sempre clinicamente (Doppler/angio-TC).
@@ -484,7 +523,5 @@ que um corte expõe sempre os planos reais da imagem do doente.
   serve sistemas externos; **não é um dispositivo de navegação certificado**.
 - Retalhos locais: modelo 2D no plano tangente (válido para retalhos pequenos em zonas pouco curvas); a curva J,
   as RSTL e o descolamento usam parâmetros médios (não medidos no doente) e não considera espessura nem perfusão —
-  serve para **comparar desenhos**, não para prever necrose. Falta o bilobado, V-Y e retalhos regionais (ex.: cervicofacial).
-- Fíbula: secção circular de diâmetro fixo (não usa a TAC da perna); guia sem gravação/numeração; não gera ainda
-  guias de corte mandibulares nem placa de reconstrução pré-moldada.
-- Planos de corte sem "tampa".
+  serve para **comparar desenhos**, não para prever necrose. Faltam retalhos regionais grandes (ex.: cervicofacial).
+- Tampas dos cortes: não aparecem no modo cinemático (path tracing), que já mostra o volume cortado cheio.

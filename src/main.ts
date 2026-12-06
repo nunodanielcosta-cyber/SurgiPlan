@@ -1,3 +1,4 @@
+import { cleanStructure, structureBoxes } from './core/cleanup';
 import { registerServiceWorker } from './pwa/register';
 import { getLang, initI18n } from './i18n/i18n';
 import { describeDevice, detectDevice, initialQuality, loadingFinished, loadingStarted, onTimes, perfReport, recordTime, rememberQuality, rememberThreads, savedThreads, timesTable, type DeviceInfo } from './ui/perf';
@@ -273,6 +274,20 @@ async function applyAiLabels(grid: ModelGrid, labels: Uint8Array, m: ModelManife
         counts.set(sid, (counts.get(sid) ?? 0) + 1);
       }
     }
+  }
+  // limpeza: ilhas pequenas e buracos fechados (por estrutura, na sua caixa envolvente)
+  if (($('ai-clean') as HTMLInputElement | null)?.checked !== false && counts.size) {
+    const boxes = structureBoxes(state.structs, v.dims);
+    let isl = 0, fill = 0;
+    for (const sid of new Set(classToStruct.values())) {
+      const b = boxes.get(sid);
+      if (!b || !counts.get(sid)) continue;
+      const r = cleanStructure(state.structs, v.dims, v.spacing, sid, b);
+      counts.set(sid, counts.get(sid)! - r.removedVoxels + r.filledVoxels);
+      isl += r.removedIslands;
+      fill += r.filledVoxels;
+    }
+    if (isl || fill) state.notes.push(`IA ${m.name}: limpeza removeu ${isl} ilha(s) e preencheu ${fill} voxel(s) de buracos`);
   }
   const touched: number[] = [];
   for (const [c, sid] of classToStruct) {
@@ -2650,6 +2665,7 @@ registerServiceWorker();
 viewer.setPalette(state.defs);
 renderLayers();
 renderClips();
+($('clip-caps') as HTMLInputElement).addEventListener('change', (e) => viewer.setCaps((e.target as HTMLInputElement).checked));
 renderTissueChecks();
 renderLog();
 setMode('navigate');

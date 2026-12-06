@@ -183,6 +183,7 @@
             <div class="grid2">
               <label>Região axial de (z, mm) <input type="number" id="ai-z0" step="5" /></label>
               <label>até (z, mm) <input type="number" id="ai-z1" step="5" /></label>
+              <label class="chk" title="Remove ilhas pequenas (&lt; 30 mm³ ou &lt; 5 % do maior pedaço) e preenche buracos fechados"><input type="checkbox" id="ai-clean" checked /> limpar ilhas e buracos</label>
             </div>
             <p class="muted small" id="ai-est"></p>
             <div class="row">
@@ -722,6 +723,7 @@
         <section class="card" data-tab="anatomia">
           <h2>Planos de corte</h2>
           <div id="clips"></div>
+          <label class="chk" title="Preenche a superfície de corte de cada estrutura opaca com a sua cor"><input type="checkbox" id="clip-caps" checked /> Tampa na superfície de corte</label>
         </section>
 
         <section class="card" data-tab="cirurgia">

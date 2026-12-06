@@ -37,6 +37,11 @@ export class Viewer3D {
   private meshes = new Map<number, THREE.Mesh>();
   private materials = new Map<number, THREE.MeshPhysicalMaterial>();
   private clipPlanes: THREE.Plane[] = [];
+  /** tampas dos cortes (secção de cada malha opaca preenchida com a sua cor), por stencil */
+  private caps = new THREE.Group();
+  private capsDirty = false;
+  private localClip: { n: THREE.Vector3; p: THREE.Vector3 }[] = [];
+  capsEnabled = true;
   private needsRender = true;
   private headLight = new THREE.DirectionalLight(0xffffff, 1.6);
   /** luz do endoscópio (só no modo de endoscopia virtual) */
@@ -64,7 +69,7 @@ export class Viewer3D {
   onRealistic: ((on: boolean) => void) | null = null;
 
   constructor(private container: HTMLElement) {
-    this.renderer = new THREE.WebGLRenderer({ antialias: true, preserveDrawingBuffer: true, alpha: true });
+    this.renderer = new THREE.WebGLRenderer({ antialias: true, preserveDrawingBuffer: true, alpha: true, stencil: true });
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
     this.renderer.localClippingEnabled = true;
     this.renderer.setClearColor(0x14181f);
@@ -89,6 +94,8 @@ export class Viewer3D {
     this.patient.matrixAutoUpdate = false;
     this.patient.matrix.set(1, 0, 0, 0, 0, 0, 1, 0, 0, -1, 0, 0, 0, 0, 0, 1);
     this.patient.add(this.overlay);
+    this.caps.userData.cap = true;
+    this.patient.add(this.caps);
     this.scene.add(this.patient);
 
     this.scene.add(this.hemi);
@@ -137,8 +144,11 @@ export class Viewer3D {
 
   /** Desenha um fotograma (com pós-processamento no modo realista). */
   private draw() {
+    if (this.capsDirty) this.rebuildCaps();
     if (this.cinematic && !this.ext && !this.endo && !this.transparentBg && this.cine.ready) {
+      this.caps.visible = false;
       this.drawCinematic();
+      this.caps.visible = true;
       return;
     }
     this.lightTarget.position.copy(this.controls.target);
@@ -251,7 +261,8 @@ export class Viewer3D {
     this.onRealistic?.(on);
     if (on && !this.composer) {
       const w = this.container.clientWidth || 1, h = this.container.clientHeight || 1, pr = r.getPixelRatio();
-      const c = new EffectComposer(r);
+      // alvo com stencil (tampas dos cortes)
+      const c = new EffectComposer(r, new THREE.WebGLRenderTarget(w * pr, h * pr, { type: THREE.HalfFloatType, stencilBuffer: true }));
       c.addPass(new RenderPass(this.scene, this.camera));
       const ao = new SurgiAOPass(this.scene, this.camera, w * pr, h * pr, this.overlay);
       ao.updateGtaoMaterial({ radius: 9, distanceExponent: 1.5, thickness: 6, scale: 1, samples: 16, distanceFallOff: 1 });
@@ -418,6 +429,7 @@ export class Viewer3D {
     m.visible = def.visible;
     this.meshes.set(def.id, m);
     this.patient.add(m);
+    this.capsDirty = true;
     if (vertexLabels) this.recolor();
     this.needsRender = true;
   }
@@ -450,6 +462,7 @@ export class Viewer3D {
       m.visible = def.visible;
       m.renderOrder = def.opacity < 1 ? 10 : 0;
     }
+    this.capsDirty = true;
     this.needsRender = true;
   }
 
@@ -461,6 +474,7 @@ export class Viewer3D {
       this.meshes.delete(id);
       this.vertexLabels.delete(id);
     }
+    this.capsDirty = true;
     this.needsRender = true;
   }
 
@@ -594,11 +608,14 @@ export class Viewer3D {
   setClipping(planes: { axis: 0 | 1 | 2; value: number; keepBelow: boolean }[]) {
     this.cine.setClip(planes);
     this.clipPlanes.length = 0;
+    this.localClip = [];
+    this.capsDirty = true;
     for (const c of planes) {
       const nLocal = new THREE.Vector3(0, 0, 0);
       nLocal.setComponent(c.axis, c.keepBelow ? -1 : 1);
       const pLocal = new THREE.Vector3(0, 0, 0);
       pLocal.setComponent(c.axis, c.value);
+      this.localClip.push({ n: nLocal.clone(), p: pLocal.clone() });
       const plane = new THREE.Plane().setFromNormalAndCoplanarPoint(nLocal, pLocal);
       plane.applyMatrix4(this.patient.matrix);
       this.clipPlanes.push(plane);
@@ -608,6 +625,65 @@ export class Viewer3D {
       mat.needsUpdate = true;
     }
     this.needsRender = true;
+  }
+
+  /** Liga/desliga as tampas dos cortes. */
+  setCaps(on: boolean) {
+    this.capsEnabled = on;
+    this.capsDirty = true;
+    this.needsRender = true;
+  }
+
+  /** Número de malhas com tampa (para testes). */
+  capCount(): number {
+    return this.caps.children.filter((c) => c.userData.capPlane).length;
+  }
+
+  private rebuildCaps() {
+    this.capsDirty = false;
+    for (const c of [...this.caps.children]) {
+      this.caps.remove(c);
+      const m = c as THREE.Mesh;
+      (m.material as THREE.Material).dispose();
+      if (m.userData.capPlane) m.geometry.dispose();
+    }
+    if (!this.capsEnabled || !this.clipPlanes.length) return;
+    let order = 1;
+    const R = 4000;
+    for (const [id, mesh] of this.meshes) {
+      const mat = mesh.material as THREE.MeshPhysicalMaterial;
+      if (!mesh.visible || mat.transparent) continue;
+      const color = mat.vertexColors ? (this.palette.get(id) ?? new THREE.Color('#d9c7a5')) : mat.color;
+      this.clipPlanes.forEach((plane, i) => {
+        const others = this.clipPlanes.filter((_, j) => j !== i);
+        const stencil = (side: THREE.Side, op: THREE.StencilOp) => {
+          const m = new THREE.MeshBasicMaterial({
+            side, clippingPlanes: [plane], depthWrite: false, depthTest: false, colorWrite: false,
+            stencilWrite: true, stencilFunc: THREE.AlwaysStencilFunc, stencilFail: op, stencilZFail: op, stencilZPass: op,
+          });
+          const o = new THREE.Mesh(mesh.geometry, m);
+          o.renderOrder = order;
+          o.userData.cap = true;
+          return o;
+        };
+        this.caps.add(stencil(THREE.BackSide, THREE.IncrementWrapStencilOp), stencil(THREE.FrontSide, THREE.DecrementWrapStencilOp));
+        const capMat = new THREE.MeshStandardMaterial({
+          color, roughness: 0.85, metalness: 0, side: THREE.DoubleSide, clippingPlanes: others,
+          stencilWrite: true, stencilRef: 0, stencilFunc: THREE.NotEqualStencilFunc,
+          stencilFail: THREE.ReplaceStencilOp, stencilZFail: THREE.ReplaceStencilOp, stencilZPass: THREE.ReplaceStencilOp,
+        });
+        const cap = new THREE.Mesh(new THREE.PlaneGeometry(R, R), capMat);
+        const lc = this.localClip[i];
+        cap.quaternion.setFromUnitVectors(new THREE.Vector3(0, 0, 1), lc.n);
+        cap.position.copy(lc.p);
+        cap.renderOrder = order + 1;
+        cap.userData.cap = true;
+        cap.userData.capPlane = id;
+        cap.onAfterRender = (r) => r.clearStencil();
+        this.caps.add(cap);
+        order += 2;
+      });
+    }
   }
 
   /** Raio (em LPS) a partir de uma posição do rato. */
@@ -933,6 +1009,10 @@ class SurgiAOPass extends GTAOPass {
   overrideVisibility() {
     super.overrideVisibility();
     this.skip.visible = false;
+    // as tampas (stencil) não entram no cálculo das normais/profundidade da oclusão ambiente
+    this.scene.traverse((o) => {
+      if (o.userData.cap) o.visible = false;
+    });
     this.scene.traverse((o) => {
       const m = (o as THREE.Mesh).material as THREE.Material | undefined;
       if ((o as THREE.Sprite).isSprite || (m && !Array.isArray(m) && m.transparent)) o.visible = false;
