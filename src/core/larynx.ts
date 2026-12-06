@@ -283,6 +283,8 @@ export function classifyPoint(f: LarynxFrame, p: Vec3): Subsite {
 }
 
 export interface TumorExtent {
+  /** estruturas «tumor» consideradas (as da laringe/hipofaringe) */
+  ids?: number[];
   voxels: number;
   volumeCm3: number;
   maxDiameterMm: number;
@@ -341,6 +343,25 @@ function distFromIds(structs: Uint8Array, ids: Set<number>, g: Grid, max: number
 export function tumorExtent(inp: LarynxInput, f: LarynxFrame, tumorIds: Set<number>): TumorExtent | null {
   const { vol, structs, names } = inp;
   if (!structs || !tumorIds.size) return null;
+  // com vários tumores marcados (ex.: parótida, orofaringe), só contam os da laringe/hipofaringe
+  const cs = new Map<number, [number, number, number, number]>();
+  for (let i = 0; i < structs.length; i++) {
+    if (!tumorIds.has(structs[i])) continue;
+    const p = voxPos(vol, i);
+    const c = cs.get(structs[i]) ?? [0, 0, 0, 0];
+    c[0] += p[0];
+    c[1] += p[1];
+    c[2] += p[2];
+    c[3]++;
+    cs.set(structs[i], c);
+  }
+  const yBack = Math.max(...f.slices.map((s) => s.yPrev));
+  const ids = new Set([...cs].filter(([, c]) => {
+    const z = c[2] / c[3], x = c[0] / c[3], y = c[1] / c[3];
+    return z <= f.hyoidZ + 20 && z >= f.cricoidBottomZ - 40 && Math.abs(x - f.midX) < 35 && y < yBack;
+  }).map(([id]) => id));
+  if (!ids.size) return null;
+  tumorIds = ids;
   const pts: Vec3[] = [];
   const tIdx: number[] = [];
   for (let i = 0; i < structs.length; i++)
@@ -430,6 +451,7 @@ export function tumorExtent(inp: LarynxInput, f: LarynxFrame, tumorIds: Set<numb
     if (tot && hit) carotids.push({ name, pct: (100 * hit) / tot });
   }
   return {
+    ids: [...tumorIds],
     voxels: n,
     volumeCm3: (n * vmm3) / 1000,
     maxDiameterMm: dmax,

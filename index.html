@@ -371,6 +371,47 @@
           <button class="btn primary wide" id="lx-mdt">Relatório para a reunião multidisciplinar</button>
         </section>
 
+        <section class="card" data-tab="oncologia" id="ty-card">
+          <h2>Tiroide e paratiroides</h2>
+          <p class="muted small">Volume por lobo, desvio e compressão da traqueia, extensão retroesternal e via (cervical vs esternotomia), trajetos estimados dos nervos laríngeos recorrentes, zonas prováveis das paratiroides e compartimento central (nível VI). Use a estrutura «Glândula tiroide»; nódulos com «nódulo» no nome.</p>
+          <div class="row">
+            <button class="btn primary" id="ty-run">Analisar tiroide</button>
+            <button class="btn" id="ty-save" disabled title="Nervos, paratiroides e nível VI como estruturas">Gravar como estruturas</button>
+          </div>
+          <div id="ty-report" class="small"></div>
+        </section>
+
+        <section class="card" data-tab="oncologia" id="pa-card">
+          <h2>Parótida</h2>
+          <p class="muted small">Plano estimado do nervo facial (lateral à veia retromandibular), lobos superficial e profundo, extensão parafaríngea e sugestão de parotidectomia.</p>
+          <div class="row">
+            <label class="small">Lado <select id="pa-side"><option value="auto">do tumor</option><option value="direita">direito</option><option value="esquerda">esquerdo</option></select></label>
+            <button class="btn primary" id="pa-run">Analisar parótida</button>
+            <button class="btn" id="pa-save" disabled>Gravar o plano do nervo</button>
+          </div>
+          <div id="pa-report" class="small"></div>
+        </section>
+
+        <section class="card" data-tab="oncologia" id="op-card">
+          <h2>Orofaringe — cirurgia transoral (TORS)</h2>
+          <p class="muted small">Amígdala/parede lateral e base da língua: carótida interna (incluindo trajeto retrofaríngeo), artéria lingual estimada, margem profunda disponível, risco hemorrágico, ligadura profilática e critérios de exclusão.</p>
+          <div class="row">
+            <button class="btn primary" id="op-run">Analisar orofaringe</button>
+            <button class="btn" id="op-save" disabled>Gravar artérias linguais</button>
+          </div>
+          <div id="op-report" class="small"></div>
+        </section>
+
+        <section class="card" data-tab="oncologia" id="sn-card">
+          <h2>Seios perinasais e base do crânio</h2>
+          <p class="muted small">Invasão da órbita e da base anterior do crânio, distância à carótida interna e ao nervo ótico, corredores endoscópicos e limites que obrigam a via aberta/combinada.</p>
+          <div class="row">
+            <button class="btn primary" id="sn-run">Analisar seios perinasais</button>
+            <button class="btn" id="sn-save" disabled>Gravar trajetos estimados</button>
+          </div>
+          <div id="sn-report" class="small"></div>
+        </section>
+
         <section class="card" data-tab="reconstrucao">
           <h2>Reconstrução</h2>
           <p class="muted small">Analisa o defeito das ressecções simuladas, sugere a reconstrução, mede a distância aos vasos recetores e avalia o arco de rotação dos retalhos pediculados (geodésica sobre a pele a partir do pivô).</p>
@@ -684,6 +725,8 @@
             <label>Prótese real (mm) <input type="number" id="lx-r-prosth" step="0.5" min="4" max="22" /></label>
             <label>Voz <select id="lx-r-voice"><option value=""></option><option>boa</option><option>razoável</option><option>má</option><option>sem voz</option></select></label>
             <label>Deglutição (FOIS 1–7) <input type="number" id="lx-r-fois" min="1" max="7" step="1" /></label>
+            <label>Peça conforme o plano (%) <input type="number" id="lx-r-match" min="0" max="100" step="1" /></label>
+            <label>Desvio da prótese (mm) <input type="number" id="lx-r-poff" min="0" step="0.5" /></label>
           </div>
           <div class="row">
             <button class="btn primary" id="lx-reg-save">Guardar desfecho</button>
@@ -717,6 +760,47 @@
           </div>
           <div id="po-legend" class="hidden"><div class="po-bar"></div><div class="ticks"><span id="po-l1">−4</span><span>0</span><span id="po-l2">+4 mm</span></div><div class="muted small">azul: osso real excede o plano · vermelho: osso real aquém do plano</div></div>
           <div id="po-report" class="small"></div>
+        </section>
+
+        <section class="card" data-tab="bloco" id="lxpo-card">
+          <h2>Laringe — planeado vs real</h2>
+          <p class="muted small">Com a TAC pós-operatória aberta (cartão acima): compara a peça planeada com a cartilagem que foi removida e localiza a prótese fonatória em relação à punção planeada. O resultado pode preencher o registo de desfechos.</p>
+          <div class="row">
+            <button class="btn primary" id="lxpo-run">Comparar laringe</button>
+            <button class="btn" id="lxpo-reg" disabled>Enviar para o registo</button>
+          </div>
+          <div id="lxpo-report" class="small"></div>
+        </section>
+
+        <section class="card" data-tab="bloco" id="bed-card">
+          <h2>Leito operatório para radioterapia</h2>
+          <p class="muted small">A partir da ressecção do plano e do tumor: leito tumoral, zonas de margem próxima e positiva provável, tumor fora da peça. Grave como estruturas e exporte em RTSTRUCT/SEG (Exame → Hospital) para a radioterapia pós-operatória.</p>
+          <div class="grid2">
+            <label>Margem próxima (mm) <input type="number" id="bed-close" value="5" min="1" max="10" step="0.5" /></label>
+            <label>Anel do leito (mm) <input type="number" id="bed-ring" value="10" min="0" max="20" step="1" /></label>
+          </div>
+          <div class="row">
+            <button class="btn primary" id="bed-run">Marcar o leito</button>
+            <button class="btn" id="bed-save" disabled>Gravar estruturas para RT</button>
+          </div>
+          <div id="bed-report" class="small"></div>
+        </section>
+
+        <section class="card" data-tab="bloco" id="val-card">
+          <h2>Validação com contornos de referência</h2>
+          <p class="muted small">Abra os contornos de um especialista (NIfTI de etiquetas na mesma TAC) e, opcionalmente, os nomes das etiquetas (ITK-SNAP .txt, JSON ou CSV). Mede Dice, HD95 e distância média de superfície das estruturas da aplicação e acumula por estrutura ao longo dos casos.</p>
+          <div class="row">
+            <label class="btn">Contornos (.nii/.nii.gz)<input type="file" id="val-file" accept=".nii,.gz" hidden /></label>
+            <label class="btn">Nomes das etiquetas<input type="file" id="val-names" accept=".txt,.json,.csv" hidden /></label>
+          </div>
+          <div id="val-map" class="small"></div>
+          <div class="row">
+            <button class="btn primary" id="val-run" disabled>Medir concordância</button>
+            <button class="btn" id="val-save" disabled>Guardar caso</button>
+            <button class="btn" id="val-csv">Exportar CSV</button>
+          </div>
+          <div id="val-report" class="small"></div>
+          <div id="val-stats" class="small"></div>
         </section>
 
         <section class="card" data-tab="cirurgia" id="cmp-card">

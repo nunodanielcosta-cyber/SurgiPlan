@@ -238,6 +238,25 @@ Cartões **Oncologia › Laringe e hipofaringe** e **Reconstrução › Faringe 
 
 São estimativas geométricas para apoio à decisão: confirmar sempre com endoscopia, palpação/mobilidade e RM.
 
+### Tiroide, parótida, orofaringe e seios perinasais
+
+Cartões em **Oncologia** (código em `src/core/thyroid.ts`, `parotid.ts`, `oropharynx.ts`, `sinonasal.ts`):
+
+- **Tiroide e paratiroides** — volume por lobo e istmo, nódulos (estruturas com «nódulo» no nome); traqueia seguida corte a corte: desvio máximo, área mínima vs área de referência, padrão da compressão e extensão; **extensão retroesternal** (fúrcula pelo manúbrio/clavículas ou detetada na TAC, arco aórtico pelo tronco braquiocefálico, mediastino posterior, largura vs abertura torácica, exame truncado) e **via sugerida** (cervical / avaliar com cirurgia torácica / esternotomia); **nervos laríngeos recorrentes** estimados no sulco traqueoesofágico (oblíquo à direita) com a distância à glândula e aos nódulos; **zonas prováveis das paratiroides**; **compartimento central (nível VI)** entre as carótidas, do hioide à fúrcula. Tudo pode ser gravado como estruturas.
+- **Parótida** — plano estimado do nervo facial lateral à veia retromandibular (estrutura, se existir; senão estimada atrás do ramo da mandíbula), lobos superficial e profundo, relação do tumor com o plano, extensão parafaríngea (medial ao ramo) e sugestão: parotidectomia superficial (parcial/extracapsular), total com preservação do nervo, ou abordagem transcervical-transparotídea; risco para o nervo.
+- **Orofaringe (TORS)** — amígdala/parede lateral, base da língua, parede posterior, palato mole; distância à carótida interna e trajeto retrofaríngeo/medializado, artéria lingual estimada a partir do hioide, margem profunda disponível, mandíbula e fáscia pré-vertebral; critérios (✓/✕/?) e veredito; risco hemorrágico e indicação de **ligadura transcervical profilática** dos ramos da carótida externa. Usa a exposição transoral do cartão da laringe, se calculada.
+- **Seios perinasais e base do crânio** — globos oculares (estrutura ou deteção automática), órbita (globo + gordura), invasão da periórbita/gordura/globo; teto ósseo da base anterior e extensão intracraniana; distâncias ao nervo ótico e à carótida interna (estruturas da IA «Glândulas e cavidades» ou trajetos estimados); **corredores endoscópicos** (transetmoidal, transcribriforme, Draf IIb/III, maxilectomia medial/pré-lacrimal, transesfenoidal/transpterigoide) e limites que obrigam a via aberta ou combinada.
+
+Os nervos, as paratiroides e as artérias marcadas como «estimado» não se veem na TAC: servem para orientar, não substituem a identificação e a neuromonitorização.
+
+### Radioterapia, validação e seguimento
+
+Cartões em **Bloco & doente** (código em `src/core/rtBed.ts`, `validation.ts`, `larynxPostop.ts`):
+
+- **Leito operatório para radioterapia** — a partir da ressecção aplicada ao plano e do tumor dessa região: leito tumoral (cavidade + anel), zonas de **margem próxima** (< 5 mm, ajustável) e de **margem positiva provável** (≤ 1 mm), tumor fora da peça; gravadas como estruturas e exportadas em **RTSTRUCT/SEG** (Exame › Hospital) com o resto das estruturas (a peça da laringectomia, os nervos estimados e o nível VI incluídos).
+- **Validação com contornos de referência** — abre um NIfTI de etiquetas feito por um especialista na mesma TAC (+ nomes em ITK-SNAP/JSON/CSV), emparelha as etiquetas com as estruturas (nome ou sobreposição) e mede Dice, HD95, distância média de superfície, diferença de volume e desvio do centroide; acumula por estrutura ao longo dos casos e exporta CSV. A concordância do T e da prótese continua no registo de desfechos da laringe.
+- **Laringe — planeado vs real** — com a TAC pós-operatória (cartão «Resultado pós-operatório»): percentagem da cartilagem planeada que foi removida, cartilagem remanescente ou removida fora do plano, posição da prótese fonatória em relação à punção planeada e comprimento medido; um botão preenche o registo de desfechos.
+
 ### Reconstrução
 
 - **Análise do defeito** das ressecções simuladas: volume, pele (área e dimensões), forro mucoso, osso (comprimento

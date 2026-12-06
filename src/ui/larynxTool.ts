@@ -293,7 +293,7 @@ export class LarynxTool {
       const v = inp.vol;
       this.d.viewer.setCustomMesh(PRE + 'peca', meshLabel(m, v.dims, v.spacing, v.origin, [1], 1), '#f59e0b', 0.55, true);
       this.d.viewer.setView('lateral-d');
-      this.margin = this.extent ? resectionMargin(inp, m, tumorIdsFrom(inp.names)) : null;
+      this.margin = this.extent ? resectionMargin(inp, m, this.extent?.ids ? new Set(this.extent.ids) : tumorIdsFrom(inp.names)) : null;
       this.defect = TOTALS.includes(this.selected()) ? pharynxDefect(v, this.frame, m, this.clinical().priorRT) : null;
       this.renderMargin();
     } finally {
@@ -323,7 +323,7 @@ export class LarynxTool {
       this.d.toast('A peça não remove tecido (já ressecado?).');
       return;
     }
-    if (this.extent) this.margin = resectionMargin(inp, m, tumorIdsFrom(inp.names));
+    if (this.extent) this.margin = resectionMargin(inp, m, this.extent?.ids ? new Set(this.extent.ids) : tumorIdsFrom(inp.names));
     const key = this.selected();
     const name = RESECTIONS.find((r) => r.key === key)!.name;
     const vx = inp.vol.spacing[0] * inp.vol.spacing[1] * inp.vol.spacing[2];
@@ -650,8 +650,10 @@ export class LarynxTool {
       prosthesisActual: num('lx-r-prosth'),
       voice: v('lx-r-voice'),
       fois: num('lx-r-fois'),
+      specimenMatchPct: num('lx-r-match'),
+      prosthesisOffsetMm: num('lx-r-poff'),
     };
-    if (!r.pT && !r.margins && !r.fistula && r.prosthesisActual === null) return this.d.toast('Preencha pelo menos um desfecho.');
+    if (!r.pT && !r.margins && !r.fistula && r.prosthesisActual === null && r.specimenMatchPct === null) return this.d.toast('Preencha pelo menos um desfecho.');
     const all = this.records();
     all.push(r);
     try {
@@ -668,7 +670,7 @@ export class LarynxTool {
     const st = registryStats(rs);
     const pct = (x: number | null) => (x === null ? '—' : `${fmt(x)} %`);
     $('lx-reg-stats').innerHTML = st.n
-      ? `<table class="tbl"><tr><td>Casos</td><td>${st.n}</td></tr><tr><td>T sugerido = pT</td><td>${pct(st.tAgree)}</td></tr><tr><td>Prótese: diferença média</td><td>${st.prosthesisDiff === null ? '—' : fmt(st.prosthesisDiff, 1) + ' mm'}</td></tr><tr><td>Fístula</td><td>${pct(st.fistulaPct)}</td></tr><tr><td>Margens não-R0 (≥ 5 mm)</td><td>${pct(st.closeMarginPct)}</td></tr></table>`
+      ? `<table class="tbl"><tr><td>Casos</td><td>${st.n}</td></tr><tr><td>T sugerido = pT</td><td>${pct(st.tAgree)}</td></tr><tr><td>Prótese: diferença média</td><td>${st.prosthesisDiff === null ? '—' : fmt(st.prosthesisDiff, 1) + ' mm'}</td></tr><tr><td>Fístula</td><td>${pct(st.fistulaPct)}</td></tr><tr><td>Margens não-R0 (≥ 5 mm)</td><td>${pct(st.closeMarginPct)}</td></tr>${st.specimenMatch !== null ? `<tr><td>Peça conforme o plano (TAC pós-op)</td><td>${pct(st.specimenMatch)}</td></tr>` : ''}${st.prosthesisOffset !== null ? `<tr><td>Prótese: desvio da punção</td><td>${fmt(st.prosthesisOffset, 1)} mm</td></tr>` : ''}</table>`
       : '<p class="small muted">Ainda sem casos registados neste navegador.</p>';
   }
 
@@ -681,6 +683,28 @@ export class LarynxTool {
     a.click();
     setTimeout(() => URL.revokeObjectURL(a.href), 2000);
     void RECORD_FIELDS;
+  }
+
+  /** dados do plano para comparar com a TAC pós-operatória (peça, punção, prótese sugerida) */
+  postopInputs(): { planned: Uint8Array; puncture: Vec3 | null; prosthesisMm: number | null } | null {
+    if (!this.frame) this.run();
+    const inp = this.input();
+    if (!this.frame || !inp) return null;
+    const planned = this.ensureMask();
+    if (!planned) return null;
+    const st = this.stoma ?? stomaPlan(inp, this.frame);
+    const s = sliceAtZ(this.frame, st.z);
+    return { planned, puncture: [this.frame.midX, s.yPost, st.z], prosthesisMm: st.prosthesisMm };
+  }
+
+  /** preenche o registo de desfechos com o resultado da TAC pós-operatória */
+  prefillOutcome(o: { prosthesisMm?: number | null; matchPct?: number | null; offsetMm?: number | null }) {
+    const set = (id: string, v: number | null | undefined) => {
+      if (v !== null && v !== undefined) ($(id) as HTMLInputElement).value = String(v);
+    };
+    set('lx-r-prosth', o.prosthesisMm);
+    set('lx-r-match', o.matchPct);
+    set('lx-r-poff', o.offsetMm);
   }
 
   // ---------------------------------------------------------------- relatório para a reunião (MDT)

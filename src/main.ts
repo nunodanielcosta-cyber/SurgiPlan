@@ -22,6 +22,8 @@ import { voxelizeSegments } from './core/mandible';
 import { detectNodes, type NodeCandidate } from './core/lymph';
 import { AirwayTool } from './ui/airwayTool';
 import { LarynxTool } from './ui/larynxTool';
+import { RegionsTool } from './ui/regionsTool';
+import { QualityTool } from './ui/qualityTool';
 import { OncologyTool } from './ui/oncologyTool';
 import { ReconTool } from './ui/reconTool';
 import { HospitalTool } from './ui/hospitalTool';
@@ -545,7 +547,7 @@ const hospitalTool = new HospitalTool({
   },
   planLog: () => [
     ...state.notes,
-    ...[checklistTool.summary(), larynxTool.summary(), fusionTool.summary(), implantTool.summary(), postopTool.summary(), compareTool.summary()].filter(Boolean),
+    ...[checklistTool.summary(), larynxTool.summary(), regionsTool.summary(), qualityTool.summary(), fusionTool.summary(), implantTool.summary(), postopTool.summary(), compareTool.summary()].filter(Boolean),
     ...state.history.filter((h) => !h.undone).map((h) => h.text),
   ],
   structVolume: (id) => structVolumeCm3(id),
@@ -736,6 +738,39 @@ const postopTool = new PostopTool({
   implants: () => implantTool.implants,
   hideBone: (hide) => hideBoneLayers(hide),
   render: () => renderSlices(),
+  toast: (m, ok) => toast(m, ok),
+  log: logNote,
+  busy: (on, msg) => setBusy(on ? 1 : -1, msg),
+});
+const goToLPS = (p: Vec3) => {
+  const v = state.volume!;
+  setCursor([0, 1, 2].map((a) => Math.round((p[a] - v.origin[a]) / v.spacing[a])) as Vec3);
+};
+const regionsTool = new RegionsTool({
+  viewer,
+  volume: () => state.volume,
+  labels: () => state.labels,
+  structs: () => state.structs,
+  names: () => new Map(state.structDefs.map((d) => [d.id, d.name])),
+  midX: () => state.midX,
+  addStructure: (n, v, o) => addStructure(n, v, o),
+  exposure: () => larynxTool.expo,
+  toast: (m, ok) => toast(m, ok),
+  log: logNote,
+  busy: (on, msg) => setBusy(on ? 1 : -1, msg),
+  goTo: goToLPS,
+});
+const qualityTool = new QualityTool({
+  viewer,
+  volume: () => state.volume,
+  labels: () => state.labels,
+  structs: () => state.structs,
+  names: () => new Map(state.structDefs.map((d) => [d.id, d.name])),
+  activeDiffs: () => state.history.filter((h) => !h.undone).map((h) => h.diff),
+  addStructure: (n, v, o) => addStructure(n, v, o),
+  postOnGrid: () => postopTool.postOnGrid(),
+  larynx: () => larynxTool.postopInputs(),
+  prefillRegistry: (o) => larynxTool.prefillOutcome(o),
   toast: (m, ok) => toast(m, ok),
   log: logNote,
   busy: (on, msg) => setBusy(on ? 1 : -1, msg),
@@ -1071,6 +1106,8 @@ async function runSegmentation() {
     airwayTool.report = null;
     $('aw-report').innerHTML = '';
     larynxTool.reset();
+    regionsTool.reset();
+    qualityTool.reset();
   } catch (e) {
     toast(`Erro na segmentação: ${(e as Error).message}`);
   }
@@ -2535,7 +2572,7 @@ renderLog();
 setMode('navigate');
 
 // API mínima para testes automáticos
-(window as any).surgiplan = { aiTool, state, viewer, loadPhantom, applyTool, setMode, undo, raymarch, editCtx, slicePick, flapTool, fibulaTool, oncologyTool, addStructure, reconTool, orTool, fusionTool, mirrorTool, implantTool, panoTool, postopTool, compareTool, voice, mandibleTool, buildPlan, openPlan, checklistTool, palette, larynxTool };
+(window as any).surgiplan = { aiTool, state, viewer, loadPhantom, applyTool, setMode, undo, raymarch, editCtx, slicePick, flapTool, fibulaTool, oncologyTool, addStructure, reconTool, orTool, fusionTool, mirrorTool, implantTool, panoTool, postopTool, compareTool, voice, mandibleTool, buildPlan, openPlan, checklistTool, palette, larynxTool, regionsTool, qualityTool };
 
 // arranque automático com o fantoma (?demo)
 if (new URLSearchParams(location.search).has('demo')) loadPhantom().catch((e) => toast(e.message));

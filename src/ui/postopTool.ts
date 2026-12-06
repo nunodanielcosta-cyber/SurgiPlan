@@ -80,6 +80,11 @@ export class PostopTool {
     this.d.log(`TAC pós-operatória carregada e alinhada (${this.nmi})`);
   }
 
+  /** TAC pós-operatória reamostrada na grelha da pré-operatória (ou null) */
+  postOnGrid(): Float32Array | null {
+    return this.post;
+  }
+
   layers(): FusionLayer[] {
     if (!this.post || !($('po-show') as HTMLInputElement).checked) return [];
     return [{ data: this.post, lo: 200, hi: 2000, cmap: 'hot', alpha: 0.55, min: num('po-hu', 250) }];

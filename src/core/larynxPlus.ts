@@ -718,13 +718,16 @@ export interface LarynxRecord {
   prosthesisActual: number | null;
   voice: string;
   fois: number | null;
+  /** planeado vs real (TAC pós-op): % da cartilagem planeada removida e desvio da prótese (mm) */
+  specimenMatchPct?: number | null;
+  prosthesisOffsetMm?: number | null;
 }
 
 export const RECORD_FIELDS: (keyof LarynxRecord)[] = [
-  'date', 'tSuggested', 'technique', 'marginPlannedMm', 'prosthesisSuggested', 'reconstruction', 'pT', 'margins', 'fistula', 'stomaStenosis', 'prosthesisActual', 'voice', 'fois',
+  'date', 'tSuggested', 'technique', 'marginPlannedMm', 'prosthesisSuggested', 'reconstruction', 'pT', 'margins', 'fistula', 'stomaStenosis', 'prosthesisActual', 'voice', 'fois', 'specimenMatchPct', 'prosthesisOffsetMm',
 ];
 
-export function registryStats(rs: LarynxRecord[]): { n: number; tAgree: number | null; prosthesisDiff: number | null; fistulaPct: number | null; closeMarginPct: number | null } {
+export function registryStats(rs: LarynxRecord[]): { n: number; tAgree: number | null; prosthesisDiff: number | null; fistulaPct: number | null; closeMarginPct: number | null; specimenMatch: number | null; prosthesisOffset: number | null } {
   const tRows = rs.filter((r) => r.pT && r.tSuggested);
   const norm = (t: string) => t.trim().toUpperCase().replace(/^P/, '');
   const pRows = rs.filter((r) => r.prosthesisActual && r.prosthesisSuggested);
@@ -736,6 +739,8 @@ export function registryStats(rs: LarynxRecord[]): { n: number; tAgree: number |
     prosthesisDiff: pRows.length ? meanOf(pRows.map((r) => Math.abs(r.prosthesisActual! - r.prosthesisSuggested!))) : null,
     fistulaPct: fRows.length ? (100 * fRows.filter((r) => r.fistula === 'sim').length) / fRows.length : null,
     closeMarginPct: mRows.length ? (100 * mRows.filter((r) => r.margins !== 'R0 (≥ 5 mm)').length) / mRows.length : null,
+    specimenMatch: rs.some((r) => typeof r.specimenMatchPct === 'number') ? meanOf(rs.filter((r) => typeof r.specimenMatchPct === 'number').map((r) => r.specimenMatchPct!)) : null,
+    prosthesisOffset: rs.some((r) => typeof r.prosthesisOffsetMm === 'number') ? meanOf(rs.filter((r) => typeof r.prosthesisOffsetMm === 'number').map((r) => r.prosthesisOffsetMm!)) : null,
   };
 }
 
