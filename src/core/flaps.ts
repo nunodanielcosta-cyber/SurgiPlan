@@ -12,7 +12,7 @@
  */
 import type { Vec3 } from './volume';
 
-export type FlapType = 'advancement' | 'rotation' | 'rhomboid' | 'primary';
+export type FlapType = 'advancement' | 'rotation' | 'rhomboid' | 'primary' | 'bilobed' | 'vy' | 'nasolabial';
 export type P2 = [number, number];
 
 export interface FlapParams {
@@ -33,8 +33,11 @@ export interface FlapDesign {
   blend: (p: P2) => number;
   /** dimensão característica (mm) */
   size: number;
-  /** encerramento direto: cada bordo (y > 0) é suturado ao bordo oposto (y < 0) */
-  pairing?: 'mirror';
+  /**
+   * encerramento direto (da ferida ou da zona dadora) ao longo de um eixo a→b: cada bordo do lado esquerdo
+   * do eixo (até w mm) é suturado ao ponto espelhado do lado oposto
+   */
+  mirrors?: { a: P2; b: P2; w: number }[];
 }
 
 /**
@@ -119,7 +122,83 @@ export function designFlap(p: FlapParams): FlapDesign {
         const x = -L / 2 + (L * i) / n;
         pts.push([x, -r * (1 - (2 * x / L) ** 2)]);
       }
-      return { defect: pts, flap: [], incisions: [], transform: (q) => q, blend: () => 0, size: L, pairing: 'mirror' };
+      return { defect: pts, flap: [], incisions: [], transform: (q) => q, blend: () => 0, size: L, mirrors: [{ a: [-L / 2, 0], b: [L / 2, 0], w: 1.5 * r }] };
+    }
+    case 'bilobed': {
+      // Zitelli: pivô a r do bordo do defeito; lobo 1 (= defeito) a 45°, lobo 2 (mais estreito, alongado)
+      // a 90°; ambos rodam 45° à volta do pivô; a zona dadora do lobo 2 fecha-se diretamente
+      const Pv: P2 = [0, -2 * r];
+      const polar = (q: P2) => [Math.hypot(q[0] - Pv[0], q[1] - Pv[1]), Math.atan2(q[1] - Pv[1], q[0] - Pv[0])];
+      const at = (rho: number, phi: number): P2 => [Pv[0] + rho * Math.cos(phi), Pv[1] + rho * Math.sin(phi)];
+      const c1 = at(2 * r, Math.PI / 4);
+      const k2 = Math.max(1, p.ratio); // comprimento do lobo 2 / raio do defeito
+      const c2 = at(2 * r + 0.5 * (k2 - 1) * r, 0);
+      const a2 = 0.5 * (k2 + 1) * r, b2 = 0.8 * r; // semi-eixos (radial, tangencial) do lobo 2
+      const inLobe = (q: P2) => {
+        if (Math.hypot(q[0] - c1[0], q[1] - c1[1]) <= r) return 1;
+        const dx = q[0] - c2[0], dy = q[1] - c2[1];
+        return (dx / a2) ** 2 + (dy / b2) ** 2 <= 1 ? 2 : 0;
+      };
+      const inDef = (q: P2) => Math.hypot(q[0], q[1]) <= r;
+      const outer: P2[] = [], inner: P2[] = [], fromDef: boolean[] = [];
+      const phiMin = -Math.atan2(b2, 2 * r + 0.5 * (k2 - 1) * r) * 1.05, phiMax = Math.PI / 2;
+      const N = 60;
+      for (let i = 0; i <= N; i++) {
+        const phi = phiMin + ((phiMax - phiMin) * i) / N;
+        let far = 1.05 * r, dom = false;
+        for (let rho = r; rho <= 2 * r + (k2 + 1) * r; rho += r / 40) {
+          const q = at(rho, phi);
+          if (inLobe(q)) { far = rho; dom = false; }
+          else if (inDef(q)) { far = rho; dom = true; }
+        }
+        outer.push(at(Math.max(far, 1.05 * r), phi));
+        fromDef.push(dom);
+        inner.push(at(r, phi));
+      }
+      const inc: P2[] = [];
+      for (let i = 0; i <= N; i++) if (!fromDef[i]) inc.push(outer[i]);
+      inc.unshift(inner[0]);
+      const ang = Math.PI / 4;
+      return {
+        defect: arc([0, 0], r, 0, 2 * Math.PI, 40).slice(0, 40),
+        flap: [...outer, ...inner.reverse()],
+        incisions: [inc],
+        transform: (q) => rot(q, Pv, ang),
+        blend: (q) => (polar(q)[0] < 1.2 * r ? 0.6 : 1),
+        size: 2 * r + (k2 + 1) * r + 2 * r,
+        mirrors: [{ a: at(2 * r, 0), b: at(2 * r + (k2 + 1.2) * r, 0), w: b2 * 1.3 }],
+      };
+    }
+    case 'vy': {
+      // V-Y: ilha triangular (pedículo subcutâneo) avança 2r para o defeito; o vértice fecha-se em Y
+      const L = Math.max(1.5, p.ratio) * 2 * r;
+      const A: P2 = [0, -r], B: P2 = [L, 0], C: P2 = [0, r];
+      return {
+        defect: arc([0, 0], r, 0, 2 * Math.PI, 40).slice(0, 40),
+        flap: [A, B, C],
+        incisions: [[A, B, C]],
+        transform: (q) => [q[0] - 1.8 * r, q[1]],
+        blend: () => 1,
+        size: L + r,
+        mirrors: [{ a: [Math.max(r, L - 2.2 * r), 0], b: [L + 1, 0], w: r }],
+      };
+    }
+    case 'nasolabial': {
+      // transposição de base superior, ao lado do defeito; roda 90° à volta do canto superior interno;
+      // a zona dadora fecha-se diretamente ao longo do sulco
+      const L = Math.max(1.2, p.ratio) * 2 * r;
+      const P: P2 = [r, r];
+      const tip = arc([2 * r, r - L], r, Math.PI, 2 * Math.PI, 12);
+      const flap: P2[] = [[r, r], [r, r - L], ...tip, [3 * r, r - L], [3 * r, r]];
+      return {
+        defect: arc([0, 0], r, 0, 2 * Math.PI, 40).slice(0, 40),
+        flap,
+        incisions: [[[r, r], [r, r - L], ...tip, [3 * r, r - L], [3 * r, r]]],
+        transform: (q) => rot(q, P, -Math.PI / 2),
+        blend: () => 1,
+        size: L + 3 * r,
+        mirrors: [{ a: [2 * r, r - L - r], b: [2 * r, r], w: 1.3 * r }],
+      };
     }
     case 'rhomboid': {
       // Limberg: losango 60°/120° de lado a; retalho adjacente, rodado 60° em torno de R
@@ -270,15 +349,30 @@ export function simulateFlap2D(sheet: Sheet2D, d: FlapDesign, iterations = 250, 
   // suturas: cada vértice de bordo do retalho → vértice de bordo exterior mais próximo do seu destino
   // (encerramento direto: bordo superior → ponto espelhado do bordo inferior)
   const mirrorSutures: [number, number][] = [];
-  if (d.pairing === 'mirror') {
-    const lower: number[] = [];
-    for (let i = 0; i < n; i++) if (boundary[i] && P0[2 * i + 1] < 0) lower.push(i);
+  for (const mr of d.mirrors ?? []) {
+    const ax = mr.b[0] - mr.a[0], ay = mr.b[1] - mr.a[1];
+    const len = Math.hypot(ax, ay) || 1, ux = ax / len, uy = ay / len;
+    // coordenadas no eixo: u ao longo, v perpendicular (positivo à esquerda)
+    const uv = (i: number) => {
+      const dx = P0[2 * i] - mr.a[0], dy = P0[2 * i + 1] - mr.a[1];
+      return [dx * ux + dy * uy, -dx * uy + dy * ux];
+    };
+    const cand = (i: number) => boundary[i] && !inFlap[i];
+    const neg: number[] = [];
     for (let i = 0; i < n; i++) {
-      if (!boundary[i] || P0[2 * i + 1] < 0 || Math.abs(P0[2 * i]) > d.size / 2) continue;
-      const tx = P0[2 * i], ty = -P0[2 * i + 1];
-      let best = -1, bd = 0.15 * d.size;
-      for (const o2 of lower) {
-        const dd = Math.hypot(P0[2 * o2] - tx, P0[2 * o2 + 1] - ty);
+      if (!cand(i)) continue;
+      const [u, v] = uv(i);
+      if (u >= -1 && u <= len + 1 && v < 0 && v >= -mr.w) neg.push(i);
+    }
+    const tolM = Math.max(2, 0.6 * mr.w);
+    for (let i = 0; i < n; i++) {
+      if (!cand(i)) continue;
+      const [u, v] = uv(i);
+      if (u < 0 || u > len || v < 0 || v > mr.w) continue;
+      let best = -1, bd = tolM;
+      for (const o2 of neg) {
+        const [u2, v2] = uv(o2);
+        const dd = Math.hypot(u2 - u, v2 + v);
         if (dd < bd) { bd = dd; best = o2; }
       }
       if (best >= 0) mirrorSutures.push([i, best]);
@@ -440,7 +534,7 @@ export function simulateFlap2D(sheet: Sheet2D, d: FlapDesign, iterations = 250, 
       p95StrainPct: p95 * 100,
       p99StrainPct: (sorted.length ? sorted[Math.floor(sorted.length * 0.99)] : 0) * 100,
       sutureStrainPct: sc ? (ss / sc) * 100 : 0,
-      closedPct: d.pairing === 'mirror' ? (mirrorSutures.length ? (100 * closed) / mirrorSutures.length : 0) : flapBoundary ? (100 * closed) / flapBoundary : 0,
+      closedPct: flapBoundary + mirrorSutures.length ? (100 * closed) / (flapBoundary + mirrorSutures.length) : 0,
       sutures: sutures.length,
       highStrainCm2: highA / 100,
       sutureTensionIdx: tcnt ? (100 * tsum) / tcnt : 0,

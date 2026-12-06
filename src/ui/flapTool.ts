@@ -22,9 +22,12 @@ const TYPE_NAMES: Record<FlapType, string> = {
   rotation: 'Retalho de rotação',
   rhomboid: 'Retalho romboide (Limberg)',
   primary: 'Encerramento direto fusiforme',
+  bilobed: 'Retalho bilobado (Zitelli)',
+  vy: 'Retalho de avanço em V-Y',
+  nasolabial: 'Retalho nasogeniano (transposição)',
 };
 /** proporção por omissão de cada desenho na comparação */
-const DEFAULT_RATIO: Record<FlapType, number> = { advancement: 1.5, rotation: 4, rhomboid: 2, primary: 3 };
+const DEFAULT_RATIO: Record<FlapType, number> = { advancement: 1.5, rotation: 4, rhomboid: 2, primary: 3, bilobed: 2, vy: 2, nasolabial: 2 };
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
 const fmt = (x: number, d = 1) => x.toLocaleString('pt-PT', { maximumFractionDigits: d, minimumFractionDigits: d });
@@ -80,7 +83,7 @@ export class FlapTool {
     const p = this.params();
     $('f-angle-v').textContent = `${this.angle()}°`;
     $('f-rstl-v').textContent = `${($('f-rstl') as HTMLInputElement).value}°`;
-    $('f-ratio-lbl').textContent = p.type === 'advancement' ? 'Comprimento / diâmetro' : p.type === 'rotation' ? 'Raio do arco / raio do defeito' : p.type === 'primary' ? 'Comprimento / largura' : '—';
+    $('f-ratio-lbl').textContent = p.type === 'advancement' ? 'Comprimento / diâmetro' : p.type === 'rotation' ? 'Raio do arco / raio do defeito' : p.type === 'primary' ? 'Comprimento / largura' : p.type === 'bilobed' ? 'Comprimento do 2.º lobo / raio' : p.type === 'vy' ? 'Comprimento do V / diâmetro' : p.type === 'nasolabial' ? 'Comprimento / largura' : '—';
     ($('f-ratio') as HTMLInputElement).disabled = p.type === 'rhomboid';
     if (this.center && !this.sim) this.d.viewer.requestRender();
   }
@@ -133,13 +136,13 @@ export class FlapTool {
     setTimeout(() => {
       try {
         const r = Number(($('f-radius') as HTMLInputElement).value) || 10;
-        const types: FlapType[] = ['primary', 'advancement', 'rotation', 'rhomboid'];
+        const types: FlapType[] = ['primary', 'advancement', 'rotation', 'rhomboid', 'bilobed', 'vy', 'nasolabial'];
         const rows: { t: FlapType; m: FlapResult['metrics']; score: number }[] = [];
         for (const t of types) {
           const design = designFlap({ type: t, radius: r, ratio: DEFAULT_RATIO[t] });
           // o fusiforme e o avanço alinham-se com as RSTL se estiverem definidas
           const rstlOn = ($('f-rstl-on') as HTMLInputElement).checked;
-          const ang = rstlOn && (t === 'primary' || t === 'advancement') ? Number(($('f-rstl') as HTMLInputElement).value) : this.angle();
+          const ang = rstlOn && (t === 'primary' || t === 'advancement' || t === 'vy') ? Number(($('f-rstl') as HTMLInputElement).value) : this.angle();
           const frame = tangentFrame(this.center!.p, this.center!.n, ang);
           const patch = extractPatch(skin, frame, Math.max(40, 0.9 * design.size + 12));
           const res = simulateFlap2D(patch.sheet, design, 220, this.skinModel(ang) ?? { nonlinear: true });

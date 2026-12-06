@@ -115,3 +115,22 @@ describe('modelo de pele (não linear, RSTL, descolamento)', () => {
     expect(a.metrics.closedPct).toBeGreaterThan(60);
   });
 });
+
+describe('bilobado, V-Y e nasogeniano', () => {
+  const sheet = () => flatSheet(80, 1.5);
+  for (const [type, ratio] of [['bilobed', 2], ['vy', 2], ['nasolabial', 2]] as const) {
+    it(`${type}: cobre o defeito e fecha a zona dadora`, () => {
+      const d = designFlap({ type, radius: 7, ratio });
+      const r = simulateFlap2D(sheet(), d, 260, { nonlinear: true });
+      console.log(type, JSON.stringify(r.metrics));
+      expect(r.metrics.sutures).toBeGreaterThan(15);
+      expect(r.metrics.closedPct).toBeGreaterThan(60);
+      expect(r.metrics.flapAreaCm2).toBeGreaterThan(0.5);
+      expect(r.metrics.p95StrainPct).toBeLessThan(120);
+    });
+  }
+  it('V-Y: as suturas incluem o fecho em Y do vértice', () => {
+    const d = designFlap({ type: 'vy', radius: 7, ratio: 2 });
+    expect(d.mirrors?.length).toBe(1);
+  });
+});
