@@ -102,7 +102,7 @@ export class QualityTool {
     if (r.highRiskVoxels.length && (await this.d.addStructure('Zona de alto risco (margem próxima)', r.highRiskVoxels, { color: '#f59e0b', source: 'leito operatório', overwrite: true }))) n++;
     if (r.positiveVoxels.length && (await this.d.addStructure('Margem positiva provável', r.positiveVoxels, { color: '#ef4444', source: 'leito operatório', overwrite: true }))) n++;
     if (r.residualVoxels.length && (await this.d.addStructure('Tumor fora da peça planeada', r.residualVoxels, { color: '#a855f7', source: 'leito operatório', overwrite: true }))) n++;
-    this.d.toast(`${n} estruturas para RT criadas — exporte em RTSTRUCT (Exame → Hospital).`, true);
+    this.d.toast(`${n} ${n === 1 ? 'estrutura para RT criada' : 'estruturas para RT criadas'} — exporte em RTSTRUCT (Exame → Hospital).`, true);
   }
 
   // ---------------------------------------------------------------- validação
