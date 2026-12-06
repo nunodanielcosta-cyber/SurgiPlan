@@ -541,6 +541,7 @@ const hospitalTool = new HospitalTool({
   structs: () => state.structs,
   defs: () => state.structDefs,
   refs: () => state.refs,
+  addStructure: (n, v, o) => addStructure(n, v, o),
   openFiles: async (files) => {
     if (($('hp-target') as HTMLSelectElement).value === 'secondary') {
       await fusionTool.load(files);
@@ -1054,6 +1055,8 @@ async function loadDicomInner(seriesUID?: string) {
   for (const w of r.warnings) toast(w);
   await setVolume(r.volume);
   state.refs = r.refs ?? null;
+  // RTSTRUCT / SEG na mesma pasta: importa como estruturas
+  void hospitalTool.importBuffers(state.files, true).catch((e) => toast((e as Error).message));
 }
 
 async function setVolume(vol: Volume, structs?: Uint8Array, nonDicom = false) {

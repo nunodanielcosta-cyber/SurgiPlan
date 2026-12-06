@@ -65,7 +65,7 @@ describe('gravação nos guias', () => {
   it('texto em traços: dígitos e letras dentro da altura pedida', () => {
     const s = textStrokes('12P', 5);
     expect(s.length).toBeGreaterThan(5);
-    for (const [a, b, c, d] of s) for (const v of [b, d]) expect(Math.abs(v)).toBeLessThanOrEqual(2.5 + 1e-9);
+    for (const [, b, , d] of s) for (const v of [b, d]) expect(Math.abs(v)).toBeLessThanOrEqual(2.5 + 1e-9);
     expect(strokeDistance(textStrokes('1', 6), 0, 0)).toBeLessThan(0.2); // traço vertical do «1» passa no centro
     expect(strokeDistance(textStrokes('1', 6), 3, 0)).toBeGreaterThan(1);
   });

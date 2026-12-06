@@ -18,6 +18,7 @@ export interface HospitalDeps {
   structVolume: (id: number) => number;
   toast: (m: string, ok?: boolean) => void;
   busy: (on: boolean, msg?: string) => void;
+  addStructure?: (name: string, voxels: Iterable<number>, o?: { color?: string; source?: string }) => Promise<number | null>;
 }
 
 import { accuracy, sliceSpacingFromPositions, volumeUncertainty } from '../core/accuracy';
@@ -49,6 +50,52 @@ export class HospitalTool {
     $('hp-rt').onclick = () => this.exportRT();
     $('hp-stow').onclick = () => this.send().catch((e) => this.fail(e));
     $('hp-report').onclick = () => this.report();
+    ($('hp-import') as HTMLInputElement).onchange = async (e) => {
+      const files = [...((e.target as HTMLInputElement).files ?? [])];
+      try {
+        await this.importBuffers(await Promise.all(files.map((f) => f.arrayBuffer())), false);
+      } catch (er) {
+        this.fail(er);
+      }
+    };
+  }
+
+  /**
+   * Importa RTSTRUCT/SEG como estruturas. Com `auto`, procura-os entre os ficheiros da pasta aberta
+   * (ignora o resto em silêncio).
+   */
+  async importBuffers(bufs: ArrayBuffer[], auto: boolean): Promise<number> {
+    const v = this.d.volume();
+    if (!v || !this.d.addStructure) return 0;
+    const { dicomKind, parseSegmentationObject } = await import('../core/dicomImport');
+    const objs = bufs.filter((b) => dicomKind(b));
+    if (!objs.length) {
+      if (!auto) throw new Error('Nenhum RTSTRUCT ou DICOM SEG nos ficheiros escolhidos.');
+      return 0;
+    }
+    this.d.busy(true, 'A importar contornos…');
+    const lines: string[] = [];
+    let n = 0;
+    try {
+      const frame = this.d.refs()?.study.frameOfReferenceUID ?? '';
+      for (const b of objs) {
+        const r = parseSegmentationObject(b, v);
+        if (frame && r.frameOfReferenceUID && r.frameOfReferenceUID !== frame) lines.push(`<span class="warnc">${r.kind} de outro referencial (outro exame?): confirme o alinhamento.</span>`);
+        for (const s of r.structures) {
+          const id = await this.d.addStructure(s.name, s.voxels, { color: s.color, source: s.source });
+          if (id) {
+            n++;
+            lines.push(`${esc(s.name)} <span class="muted">(${r.kind}${s.rtType ? ' · ' + esc(s.rtType) : ''}, ${s.voxels.length} voxels)</span>`);
+          }
+        }
+        for (const w of r.warnings) lines.push(`<span class="muted">${esc(w)}</span>`);
+      }
+    } finally {
+      this.d.busy(false);
+    }
+    $('hp-import-report').innerHTML = `${n} estrutura(s) importada(s):<br>${lines.join('<br>')}`;
+    if (n) this.d.toast(`${n} estrutura(s) importada(s) de RTSTRUCT/SEG.`, true);
+    return n;
   }
 
   private fail(e: unknown) {
