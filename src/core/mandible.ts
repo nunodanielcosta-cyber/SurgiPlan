@@ -2,6 +2,7 @@
  * Mandibulectomia segmentar por osteotomias, guias de corte específicos do doente e placa de
  * reconstrução pré-moldada.
  */
+import { strokeDistance, textStrokes } from './engrave';
 import { LABEL_BONE, LABEL_NONE, LABEL_RECON } from './labels';
 import { catmullRom } from './fibula';
 import { raymarch, surfaceNormal, type Diff, type EditContext, type SurfacePoint } from './edits';
@@ -238,6 +239,8 @@ export interface GuideOptions {
   slotWidth?: number;
   screwRadius?: number;
   h?: number;
+  /** texto gravado na asa (ex.: «M1»); afastado do parafuso dessa asa */
+  label?: string;
 }
 
 /**
@@ -252,6 +255,7 @@ export function cuttingGuideMesh(ctx: EditContext, bone: Uint8Array, pl: Osteoto
   const lo: Vec3 = [pl.p[0] - R, pl.p[1] - R, pl.p[2] - R], hi: Vec3 = [pl.p[0] + R, pl.p[1] + R, pl.p[2] + R];
   const dist = boneDistanceSampler(ctx, bone, lo, hi, 12);
   const g = fineGrid(lo, hi, h);
+  const label = o.label ? textStrokes(o.label, Math.min(4, wing - 3)) : null;
   const screws: Vec3[] = [];
   for (const [a, b] of [[-7, -6], [-7, 6], [7, 0]] as [number, number][]) screws.push(add(add(pl.p, scale(n, a)), scale(v, b)));
   const [gx, gy, gz] = g.dims;
@@ -273,6 +277,8 @@ export function cuttingGuideMesh(ctx: EditContext, bone: Uint8Array, pl: Osteoto
           if (len(sub(ds, scale(out, along))) <= sr) hole = true;
         }
         if (hole) continue;
+        // texto escavado na face exterior da asa (+n), legível de fora
+        if (label && bd > cl + t - 0.8 && dn > 1.2 && strokeDistance(label, dv + 8, dn - wing / 2 - 0.6) <= 0.45) continue;
         g.f[q] = 1;
       }
   return { mesh: gridMesh(g, 0.6, 3), screws };

@@ -5,6 +5,7 @@
  *  - ângulos de cunha e orientação de cada cunha à volta do eixo da fíbula
  *  - malhas dos segmentos na posição final e guia de corte para a fíbula (STL)
  */
+import { strokeDistance, textStrokes } from './engrave';
 import { surfaceNets, taubinSmooth, type MeshData } from './surfaceNets';
 import { gaussianBlur3D, type Vec3 } from './volume';
 
@@ -243,6 +244,8 @@ export interface GuideOptions {
   drills?: { x: number; psiDeg: number }[];
   /** diâmetro da broca piloto (mm) */
   drillDiameter?: number;
+  /** gravar números dos segmentos e P/D (proximal/distal) na face superior (por omissão: sim) */
+  engrave?: boolean;
 }
 
 export interface GuidePlan {
@@ -341,6 +344,38 @@ export function cuttingGuide(plan: FibulaPlan, o: GuideOptions): GuidePlan {
         }
         if (inSlot) continue;
         f[p] = 1;
+      }
+    }
+  }
+  // gravação: números dos segmentos no meio de cada um, P e D nas pontas (0,8 mm de profundidade)
+  if (o.engrave !== false) {
+    const top = R + 4, depth = 0.8, th = Math.min(5, 2 * R + 6), w = 0.5;
+    const marks: { xc: number; strokes: ReturnType<typeof textStrokes> }[] = [];
+    let xs = lead;
+    plan.lengths.forEach((Ls, i) => {
+      marks.push({ xc: xs + Ls / 2, strokes: textStrokes(String(i + 1), th) });
+      xs += Ls;
+    });
+    marks.push({ xc: lead / 2, strokes: textStrokes('P', Math.min(th, lead - 2)) });
+    marks.push({ xc: L - lead / 2, strokes: textStrokes('D', Math.min(th, lead - 2)) });
+    for (let k = 0; k < nz; k++) {
+      const z = z0 + k * h;
+      for (let j = 0; j < ny; j++) {
+        const y = y0 + j * h;
+        if (y < top - depth || y > top + h) continue;
+        for (let i = 0; i < nx; i++) {
+          const q = i + nx * (j + ny * k);
+          if (!f[q]) continue;
+          const xx = x0 + i * h;
+          for (const m of marks) {
+            if (Math.abs(xx - m.xc) > 8) continue;
+            // vista de cima (+y): x para a direita, −z para cima
+            if (strokeDistance(m.strokes, xx - m.xc, -z) <= w) {
+              f[q] = 0;
+              break;
+            }
+          }
+        }
       }
     }
   }

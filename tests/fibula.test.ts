@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { strokeDistance, textStrokes } from '../src/core/engrave';
 import { cuttingGuide, mergeMeshes, planFibula, planMeshes, toSTL } from '../src/core/fibula';
 import { meshStats } from '../src/core/surfaceNets';
 import type { Vec3 } from '../src/core/volume';
@@ -57,5 +58,22 @@ describe('fíbula', () => {
     expect(g.mesh.indices.length).toBeGreaterThan(1000);
     const stl = toSTL(mergeMeshes(segs));
     expect(stl.byteLength).toBe(84 + 50 * (mergeMeshes(segs).indices.length / 3));
+  });
+});
+
+describe('gravação nos guias', () => {
+  it('texto em traços: dígitos e letras dentro da altura pedida', () => {
+    const s = textStrokes('12P', 5);
+    expect(s.length).toBeGreaterThan(5);
+    for (const [a, b, c, d] of s) for (const v of [b, d]) expect(Math.abs(v)).toBeLessThanOrEqual(2.5 + 1e-9);
+    expect(strokeDistance(textStrokes('1', 6), 0, 0)).toBeLessThan(0.2); // traço vertical do «1» passa no centro
+    expect(strokeDistance(textStrokes('1', 6), 3, 0)).toBeGreaterThan(1);
+  });
+  it('o guia da fíbula fica com os números escavados (menos volume, mais detalhe)', () => {
+    const p = planFibula(arcPts(), { segments: 3, minSegment: 20, maxDev: 0 });
+    const plain = cuttingGuide(p, { radius: 7, voxel: 0.4, engrave: false });
+    const eng = cuttingGuide(p, { radius: 7, voxel: 0.4 });
+    expect(meshStats(eng.mesh).volume).toBeLessThan(meshStats(plain.mesh).volume - 5);
+    expect(eng.mesh.indices.length).toBeGreaterThan(plain.mesh.indices.length);
   });
 });

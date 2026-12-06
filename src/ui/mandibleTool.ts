@@ -139,7 +139,7 @@ export class MandibleTool {
     this.d.busy(true, 'A gerar os guias de corte…');
     try {
       const opts = { slotHalf: num('mb-slot', 9), thickness: num('mb-thick', 3) };
-      this.guides = this.planes.map((pl) => cuttingGuideMesh(ctx, bone, pl, opts).mesh);
+      this.guides = this.planes.map((pl, i) => cuttingGuideMesh(ctx, bone, pl, { ...opts, label: `M${i + 1}` }).mesh);
       this.d.viewer.clearCustom('mand-guide-');
       this.guides.forEach((m, i) => this.d.viewer.setCustomMesh(`mand-guide-${i}`, m, '#35b6c9'));
       this.d.log(`Guias de corte mandibulares · 2 osteotomias · fenda ${fmt(opts.slotHalf * 2, 0)} mm · espessura ${fmt(opts.thickness, 1)} mm · 3 furos de fixação cada`);
