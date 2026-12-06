@@ -30,6 +30,8 @@ export interface PlanFacts {
   airwayAnalysed: boolean;
   savedToFile: boolean;
   reportOpened: boolean;
+  /** plano de via aérea (tiroide/orofaringe/cavidade oral): risco de intubação difícil e traqueotomia */
+  airwayRisk?: { difficulty: 'baixo' | 'moderado' | 'alto'; intubation: string; tracheostomy: string; reasons: string[] } | null;
 }
 
 export const MANUAL_ITEMS: { id: string; label: string }[] = [
@@ -89,6 +91,13 @@ export function evaluateChecklist(f: PlanFacts, manual: Record<string, boolean>)
     });
   if (f.tumor || f.boneRemovedCm3 >= 1)
     it.push({ id: 'airway', label: 'Via aérea avaliada', status: f.airwayAnalysed ? 'ok' : 'todo', detail: f.airwayAnalysed ? 'Relatório de via aérea feito.' : 'Avalie a via aérea / necessidade de traqueotomia.' });
+  if (f.airwayRisk)
+    it.push({
+      id: 'difficult-airway',
+      label: 'Risco de intubação difícil comunicado',
+      status: f.airwayRisk.difficulty === 'baixo' ? 'ok' : 'warn',
+      detail: `Risco ${f.airwayRisk.difficulty}: ${f.airwayRisk.intubation}; traqueotomia ${f.airwayRisk.tracheostomy}.` + (f.airwayRisk.reasons.length ? ' ' + f.airwayRisk.reasons.slice(0, 3).join(' ') : ''),
+    });
   it.push({ id: 'save', label: 'Plano guardado em ficheiro', status: f.savedToFile ? 'ok' : 'todo', detail: f.savedToFile ? 'Ficheiro .surgiplan guardado.' : 'A gravação automática fica só neste navegador.' });
   it.push({ id: 'report', label: 'Relatório gerado', status: f.reportOpened ? 'ok' : 'todo', detail: f.reportOpened ? 'Relatório aberto para imprimir/PDF.' : 'Gere o relatório para o processo.' });
   for (const m of MANUAL_ITEMS) it.push({ id: m.id, label: m.label, status: manual[m.id] ? 'ok' : 'todo', detail: '', manual: true });
