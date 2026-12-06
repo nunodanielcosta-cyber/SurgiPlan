@@ -94,6 +94,7 @@ export class Viewer3D {
     this.scene.add(this.hemi);
     this.scene.add(this.ambient);
     this.camera.add(this.headLight);
+    this.endoLight.visible = false; // só no modo de endoscopia (luzes invisíveis não entram nos shaders)
     this.camera.add(this.endoLight);
     this.headLight.position.set(150, 250, 0);
     this.scene.add(this.lightTarget);
@@ -811,6 +812,7 @@ export class Viewer3D {
       cam.fov = fovDeg;
       cam.near = 0.2;
       this.endoLight.intensity = 1.3;
+      this.endoLight.visible = true;
       cam.position.copy(this.toScene(eye));
       cam.up.copy(this.toScene(up)).normalize();
       cam.lookAt(this.toScene(look));
@@ -819,6 +821,7 @@ export class Viewer3D {
       const e = this.endo;
       this.endo = null;
       this.endoLight.intensity = 0;
+      this.endoLight.visible = false;
       cam.position.copy(e.pos);
       cam.quaternion.copy(e.quat);
       cam.up.copy(e.up);
