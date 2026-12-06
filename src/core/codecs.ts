@@ -3,11 +3,13 @@
  *   RLE Lossless ........................ 1.2.840.10008.1.2.5        (JS próprio)
  *   JPEG Lossless (proc. 14, SV1) ...... 1.2.840.10008.1.2.4.57/.70 (jpeg-lossless-decoder-js)
  *   JPEG Baseline 8 bits ............... 1.2.840.10008.1.2.4.50     (jpeg-js)
+ *   JPEG Extended 12 bits .............. 1.2.840.10008.1.2.4.51     (jpegExtended.ts)
  *   JPEG-LS ............................ 1.2.840.10008.1.2.4.80/.81 (CharLS, WebAssembly)
  *   JPEG 2000 .......................... 1.2.840.10008.1.2.4.90/.91 (OpenJPEG, WebAssembly)
  */
 import { Decoder as LosslessDecoder } from 'jpeg-lossless-decoder-js';
 import jpegJs from 'jpeg-js';
+import { decodeJpegGray } from './jpegExtended';
 
 export const TS = {
   implicitLE: '1.2.840.10008.1.2',
@@ -30,7 +32,7 @@ export const TS = {
 
 export const UNCOMPRESSED_TS = new Set<string>([TS.implicitLE, TS.explicitLE, TS.explicitBE]);
 export const SUPPORTED_COMPRESSED_TS = new Set<string>([
-  TS.rle, TS.jpegBaseline, TS.jpegLossless, TS.jpegLosslessSV1, TS.jpegLS, TS.jpegLSNear,
+  TS.rle, TS.jpegBaseline, TS.jpegExtended, TS.jpegLossless, TS.jpegLosslessSV1, TS.jpegLS, TS.jpegLSNear,
   TS.j2kLossless, TS.j2k, TS.htj2kLossless, TS.htj2kLosslessRPCL, TS.htj2k,
 ]);
 
@@ -186,8 +188,16 @@ export async function decodeFrame(ts: string, data: Uint8Array, info: FrameInfo)
       }
       return out;
     }
-    case TS.jpegExtended:
-      throw new Error('JPEG Extended (12 bits, 1.2.840.10008.1.2.4.51) ainda não suportado. Converta com "gdcmconv --raw".');
+    case TS.jpegExtended: {
+      const img = decodeJpegGray(data);
+      for (let i = 0; i < n; i++) out[i] = img.data[i];
+      // amostras com sinal guardadas em complemento de 2 na precisão do JPEG
+      if (info.signed) {
+        const half = 1 << (img.precision - 1);
+        for (let i = 0; i < n; i++) if (out[i] >= half) out[i] -= 2 * half;
+      }
+      return out;
+    }
     default:
       throw new Error(`Sintaxe de transferência não suportada: ${ts}. Converta com "gdcmconv --raw".`);
   }

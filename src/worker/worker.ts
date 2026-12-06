@@ -1,7 +1,7 @@
 /// <reference lib="webworker" />
 import { registerDeformable, resampleDeformed } from '../core/deformable';
 import { analyzeLegCT } from '../core/fibulaCT';
-import { buildVolumeFromSlices, makeSeriesSampler, parseDicomSlice, seriesRefs, summarizeSeries, type DicomSlice, type SeriesSampler } from '../core/dicom';
+import { buildVolumeFromSlices, makeSeriesSampler, parseDicomFile, seriesRefs, summarizeSeries, type DicomSlice, type SeriesSampler } from '../core/dicom';
 import { makeModelGrid, sampleToGrid, volumeSampler } from '../ai/preprocess';
 import { normalize } from '../ai/sliding';
 import { meshBody, meshLabel } from '../core/meshing';
@@ -93,8 +93,7 @@ ctx.onmessage = async (ev: MessageEvent<WorkerRequest>) => {
           for (let i = 0; i < req.files.length; i++) {
             if (i % 25 === 0) progress(`A ler DICOM… ${i}/${req.files.length}`);
             try {
-              const s = await parseDicomSlice(req.files[i]);
-              if (s) slices.push(s);
+              slices.push(...(await parseDicomFile(req.files[i])));
             } catch (e) {
               compressedError = (e as Error).message;
             }
@@ -219,8 +218,7 @@ ctx.onmessage = async (ev: MessageEvent<WorkerRequest>) => {
               newDoses.push(parseRTDose(f));
               continue;
             }
-            const s = await parseDicomSlice(f);
-            if (s && s.seriesUID !== req.excludeSeries) slices.push(s);
+            for (const s of await parseDicomFile(f)) if (s.seriesUID !== req.excludeSeries) slices.push(s);
           } catch (e) {
             warnings.push((e as Error).message);
           }
@@ -264,8 +262,7 @@ ctx.onmessage = async (ev: MessageEvent<WorkerRequest>) => {
         for (let i = 0; i < req.files.length; i++) {
           if (i % 25 === 0) progress(`A ler a TAC da perna… ${i}/${req.files.length}`);
           try {
-            const s = await parseDicomSlice(req.files[i]);
-            if (s && s.seriesUID !== req.excludeSeries && s.modality === 'CT') slices.push(s);
+            for (const s of await parseDicomFile(req.files[i])) if (s.seriesUID !== req.excludeSeries && s.modality === 'CT') slices.push(s);
           } catch {
             /* ficheiro não DICOM */
           }

@@ -6,7 +6,7 @@
 import { blurAxis, edtAxis, edtFinish } from '../core/lineOps';
 import { meshBody, meshLabel } from '../core/meshing';
 import { LABEL_SKIN } from '../core/labels';
-import { parseDicomSlice, type DicomSlice } from '../core/dicom';
+import { parseDicomFile, type DicomSlice } from '../core/dicom';
 import { configureWasm } from '../core/codecs';
 import openjpegWasmUrl from '@cornerstonejs/codec-openjpeg/decodewasm?url';
 import charlsWasmUrl from '@cornerstonejs/codec-charls/decodewasm?url';
@@ -50,7 +50,9 @@ ctx.onmessage = async (ev: MessageEvent<{ id: number; task: ComputeTask }>) => {
         let error: string | null = null;
         for (const f of task.files) {
           try {
-            slices.push(await parseDicomSlice(f));
+            const ss = await parseDicomFile(f);
+            if (ss.length) slices.push(...ss);
+            else slices.push(null);
           } catch (e) {
             error = (e as Error).message;
             slices.push(null);

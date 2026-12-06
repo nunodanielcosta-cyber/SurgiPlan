@@ -87,88 +87,138 @@ function numbers(ds: DataSet, tag: string, n: number): number[] | null {
  * JPEG-LS, JPEG 2000). Devolve null se não for uma imagem utilizável.
  */
 export async function parseDicomSlice(buf: ArrayBuffer): Promise<DicomSlice | null> {
+  return (await parseDicomFile(buf))[0] ?? null;
+}
+
+/** Item (0,0) de uma sequência de grupos funcionais, se existir. */
+const fg = (ds: DataSet | undefined, tag: string): DataSet | undefined => ds?.elements[tag]?.items?.[0]?.dataSet;
+
+/**
+ * Lê um ficheiro DICOM de imagem: um corte, ou todos os frames de um multi-frame (Enhanced CT/MR/PET,
+ * ou multi-frame clássico com GridFrameOffsetVector), cada um com a sua posição.
+ */
+export async function parseDicomFile(buf: ArrayBuffer): Promise<DicomSlice[]> {
   const bytes = new Uint8Array(buf);
   let ds: DataSet;
   try {
     ds = dicomParser.parseDicom(bytes);
   } catch {
-    return null;
+    return [];
   }
   const pixEl = ds.elements.x7fe00010;
-  if (!pixEl) return null;
+  if (!pixEl) return [];
   const ts = ds.string('x00020010') ?? '1.2.840.10008.1.2';
   if (!UNCOMPRESSED_TS.has(ts) && !SUPPORTED_COMPRESSED_TS.has(ts)) {
     throw new Error(`Sintaxe de transferência ${ts} não suportada. Converta para DICOM não comprimido (ex.: "gdcmconv --raw").`);
   }
+  const modality = ds.string('x00080060') ?? 'OT';
+  if (modality === 'SEG' || modality === 'RTDOSE') return [];
   const littleEndian = ts !== '1.2.840.10008.1.2.2';
   const rows = ds.uint16('x00280010') ?? 0;
   const cols = ds.uint16('x00280011') ?? 0;
   const spp = ds.uint16('x00280002') ?? 1;
-  if (!rows || !cols || spp !== 1) return null;
-  const ipp = numbers(ds, 'x00200032', 3);
-  const iop = numbers(ds, 'x00200037', 6);
-  const ps = numbers(ds, 'x00280030', 2) ?? numbers(ds, 'x00181164', 2) ?? [1, 1];
-  if (!ipp || !iop) return null;
+  if (!rows || !cols || spp !== 1) return [];
+  const nFrames = Math.max(1, ds.intString('x00280008') ?? 1);
+  const shared = fg(ds, 'x52009229');
+  const perFrame = ds.elements.x52009230?.items ?? [];
   const bits = ds.uint16('x00280100') ?? 16;
   const signed = (ds.uint16('x00280103') ?? 0) === 1;
-  const slope = ds.floatString('x00281053') ?? 1;
-  const intercept = ds.floatString('x00281052') ?? 0;
   const n = rows * cols;
-  let pixels: Float32Array;
 
-  if (UNCOMPRESSED_TS.has(ts)) {
-    pixels = new Float32Array(n);
-    const view = new DataView(bytes.buffer, bytes.byteOffset + pixEl.dataOffset, Math.min(pixEl.length, bytes.length - pixEl.dataOffset));
-    if (bits === 16) {
-      if (view.byteLength < n * 2) return null;
-      for (let i = 0; i < n; i++) pixels[i] = signed ? view.getInt16(i * 2, littleEndian) : view.getUint16(i * 2, littleEndian);
-    } else if (bits === 8) {
-      if (view.byteLength < n) return null;
-      for (let i = 0; i < n; i++) pixels[i] = signed ? view.getInt8(i) : view.getUint8(i);
-    } else if (bits === 32) {
-      if (view.byteLength < n * 4) return null;
-      for (let i = 0; i < n; i++) pixels[i] = signed ? view.getInt32(i * 4, littleEndian) : view.getUint32(i * 4, littleEndian);
-    } else {
-      return null;
+  // geometria e rescale de cada frame (grupos funcionais por frame → partilhados → nível superior)
+  const gridOffsets = nFrames > 1 && !perFrame.length ? (ds.string('x3004000c') ?? '').split('\\').filter(Boolean).map(Number) : [];
+  const geom = (f: number) => {
+    const pf = perFrame[f]?.dataSet;
+    const pick = (seq: string, tag: string, k: number) => {
+      for (const src of [fg(pf, seq), fg(shared, seq)]) {
+        const v = src ? numbers(src, tag, k) : null;
+        if (v) return v;
+      }
+      return numbers(ds, tag, k);
+    };
+    let ipp = pick('x00209113', 'x00200032', 3);
+    const iop = pick('x00209116', 'x00200037', 6);
+    const ps = pick('x00289110', 'x00280030', 2) ?? numbers(ds, 'x00181164', 2) ?? [1, 1];
+    const resc = (tag: string, dflt: number) => {
+      for (const src of [fg(pf, 'x00289145'), fg(shared, 'x00289145'), ds]) {
+        const v = src?.floatString(tag);
+        if (v !== undefined && Number.isFinite(v)) return v;
+      }
+      return dflt;
+    };
+    if (ipp && iop && gridOffsets.length > f) {
+      const nrm = [iop[1] * iop[5] - iop[2] * iop[4], iop[2] * iop[3] - iop[0] * iop[5], iop[0] * iop[4] - iop[1] * iop[3]];
+      ipp = [ipp[0] + nrm[0] * gridOffsets[f], ipp[1] + nrm[1] * gridOffsets[f], ipp[2] + nrm[2] * gridOffsets[f]];
     }
-  } else {
-    if (!pixEl.encapsulatedPixelData || !pixEl.fragments?.length) return null;
-    // uma imagem por ficheiro: junta todos os fragmentos
-    const frame = dicomParser.readEncapsulatedPixelDataFromFragments(ds, pixEl, 0, pixEl.fragments.length) as Uint8Array;
-    pixels = await decodeFrame(ts, frame, { rows, cols, bitsAllocated: bits, signed });
-  }
-  if (slope !== 1 || intercept !== 0) for (let i = 0; i < n; i++) pixels[i] = pixels[i] * slope + intercept;
-
-  return {
-    seriesUID: ds.string('x0020000e') ?? 'desconhecida',
-    seriesDescription: ds.string('x0008103e') ?? '',
-    modality: ds.string('x00080060') ?? 'OT',
-    rows,
-    cols,
-    pixelSpacing: [ps[0], ps[1]],
-    ipp: [ipp[0], ipp[1], ipp[2]],
-    rowDir: [iop[0], iop[1], iop[2]],
-    colDir: [iop[3], iop[4], iop[5]],
-    instanceNumber: ds.intString('x00200013') ?? 0,
-    pixels,
-    pet: (ds.string('x00080060') ?? '') === 'PT' ? petInfo(ds) : undefined,
-    ref: {
-      sopClassUID: ds.string('x00080016') ?? '',
-      sopInstanceUID: ds.string('x00080018') ?? '',
-      studyUID: ds.string('x0020000d') ?? '',
-      frameOfReferenceUID: ds.string('x00200052') ?? '',
-      patientName: ds.string('x00100010') ?? '',
-      patientID: ds.string('x00100020') ?? '',
-      patientBirthDate: ds.string('x00100030') ?? '',
-      patientSex: ds.string('x00100040') ?? '',
-      studyDate: ds.string('x00080020') ?? '',
-      studyTime: ds.string('x00080030') ?? '',
-      studyID: ds.string('x00200010') ?? '',
-      accessionNumber: ds.string('x00080050') ?? '',
-      referringPhysician: ds.string('x00080090') ?? '',
-      studyDescription: ds.string('x00081030') ?? '',
-    },
+    return { ipp, iop, ps, slope: resc('x00281053', 1), intercept: resc('x00281052', 0) };
   };
+
+  // dados de cada frame
+  const frameData = async (f: number): Promise<Float32Array | null> => {
+    if (UNCOMPRESSED_TS.has(ts)) {
+      const bpp = bits / 8;
+      const off = pixEl.dataOffset + f * n * bpp;
+      if (![8, 16, 32].includes(bits) || off + n * bpp > bytes.length) return null;
+      const view = new DataView(bytes.buffer, bytes.byteOffset + off, n * bpp);
+      const px = new Float32Array(n);
+      if (bits === 16) for (let i = 0; i < n; i++) px[i] = signed ? view.getInt16(i * 2, littleEndian) : view.getUint16(i * 2, littleEndian);
+      else if (bits === 8) for (let i = 0; i < n; i++) px[i] = signed ? view.getInt8(i) : view.getUint8(i);
+      else for (let i = 0; i < n; i++) px[i] = signed ? view.getInt32(i * 4, littleEndian) : view.getUint32(i * 4, littleEndian);
+      return px;
+    }
+    if (!pixEl.encapsulatedPixelData || !pixEl.fragments?.length) return null;
+    let frame: Uint8Array;
+    if (nFrames === 1) frame = dicomParser.readEncapsulatedPixelDataFromFragments(ds, pixEl, 0, pixEl.fragments.length) as Uint8Array;
+    else if (pixEl.basicOffsetTable?.length) frame = dicomParser.readEncapsulatedImageFrame(ds, pixEl, f) as Uint8Array;
+    else if (pixEl.fragments.length === nFrames) frame = dicomParser.readEncapsulatedPixelDataFromFragments(ds, pixEl, f, 1) as Uint8Array;
+    else frame = dicomParser.readEncapsulatedImageFrame(ds, pixEl, f, dicomParser.createJPEGBasicOffsetTable(ds, pixEl)) as Uint8Array;
+    return decodeFrame(ts, frame, { rows, cols, bitsAllocated: bits, signed });
+  };
+
+  const ref: DicomRef = {
+    sopClassUID: ds.string('x00080016') ?? '',
+    sopInstanceUID: ds.string('x00080018') ?? '',
+    studyUID: ds.string('x0020000d') ?? '',
+    frameOfReferenceUID: ds.string('x00200052') ?? '',
+    patientName: ds.string('x00100010') ?? '',
+    patientID: ds.string('x00100020') ?? '',
+    patientBirthDate: ds.string('x00100030') ?? '',
+    patientSex: ds.string('x00100040') ?? '',
+    studyDate: ds.string('x00080020') ?? '',
+    studyTime: ds.string('x00080030') ?? '',
+    studyID: ds.string('x00200010') ?? '',
+    accessionNumber: ds.string('x00080050') ?? '',
+    referringPhysician: ds.string('x00080090') ?? '',
+    studyDescription: ds.string('x00081030') ?? '',
+  };
+  const out: DicomSlice[] = [];
+  const inst = ds.intString('x00200013') ?? 0;
+  for (let f = 0; f < nFrames; f++) {
+    const g = geom(f);
+    if (!g.ipp || !g.iop) {
+      if (f === 0) return [];
+      continue;
+    }
+    const pixels = await frameData(f);
+    if (!pixels) continue;
+    if (g.slope !== 1 || g.intercept !== 0) for (let i = 0; i < n; i++) pixels[i] = pixels[i] * g.slope + g.intercept;
+    out.push({
+      seriesUID: ds.string('x0020000e') ?? 'desconhecida',
+      seriesDescription: ds.string('x0008103e') ?? '',
+      modality,
+      rows,
+      cols,
+      pixelSpacing: [g.ps[0], g.ps[1]],
+      ipp: [g.ipp[0], g.ipp[1], g.ipp[2]],
+      rowDir: [g.iop[0], g.iop[1], g.iop[2]],
+      colDir: [g.iop[3], g.iop[4], g.iop[5]],
+      instanceNumber: nFrames > 1 ? inst * 10000 + f + 1 : inst,
+      pixels,
+      pet: modality === 'PT' ? petInfo(ds) : undefined,
+      ref,
+    });
+  }
+  return out;
 }
 
 function petInfo(ds: DataSet): import('./fusion').PetInfo {
