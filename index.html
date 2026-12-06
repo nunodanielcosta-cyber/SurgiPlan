@@ -408,8 +408,116 @@
           <div class="row">
             <button class="btn primary" id="sn-run">Analisar seios perinasais</button>
             <button class="btn" id="sn-save" disabled>Gravar trajetos estimados</button>
+            <button class="btn" id="sn-ai" title="Corre os modelos de IA que segmentam globos, nervos óticos e carótidas internas, e repete a análise com as estruturas reais">Segmentar com IA</button>
           </div>
           <div id="sn-report" class="small"></div>
+        </section>
+        <section class="card" data-tab="oncologia" id="oc-card">
+          <h2>Cavidade oral e mandíbula</h2>
+          <p class="muted small">Subsítio, profundidade de invasão (DOI) medida desde o plano da mucosa adjacente, T sugerido (TNM 8), distância à cortical e invasão medular, mandibulectomia marginal vs segmentar com a altura óssea que fica, e o segmento para a fíbula. TAC com a boca aberta melhora a DOI.</p>
+          <div class="row">
+            <label class="small">DOI da RM/ecografia (mm) <input type="number" id="oc-doi" step="0.5" min="0" style="width:5em" placeholder="auto" /></label>
+            <label class="small"><input type="checkbox" id="oc-rt" /> Mandíbula irradiada</label>
+          </div>
+          <div class="row">
+            <button class="btn primary" id="oc-run">Analisar cavidade oral</button>
+            <button class="btn" id="oc-fibula" disabled title="Passa o número de segmentos ao plano da fíbula">Usar na fíbula</button>
+          </div>
+          <div id="oc-report" class="small"></div>
+        </section>
+
+        <section class="card" data-tab="oncologia" id="nd-card">
+          <h2>Esvaziamento cervical por subsítio</h2>
+          <p class="muted small">Níveis a incluir de cada lado pelo local, T, DOI, linha média e gânglios confirmados (deteção de adenopatias), com risco oculto por nível, estruturas a preservar (XI, VJI, ECM) e mapa 3D.</p>
+          <div class="row">
+            <label class="small">Local <select id="nd-site"></select></label>
+            <label class="small">Subsítio <input id="nd-sub" style="width:9em" placeholder="ex.: base da língua" /></label>
+            <label class="small">T <select id="nd-t"><option>T1</option><option selected>T2</option><option>T3</option><option>T4a</option><option>T4b</option></select></label>
+          </div>
+          <div class="row">
+            <label class="small"><input type="checkbox" id="nd-mid" /> Atinge a linha média</label>
+            <label class="small"><input type="checkbox" id="nd-show" checked /> Mostrar níveis em 3D</label>
+            <button class="btn primary" id="nd-run">Propor esvaziamento</button>
+          </div>
+          <div id="nd-report" class="small"></div>
+        </section>
+
+        <section class="card" data-tab="oncologia" id="sb-card">
+          <h2>Nasofaringe, parafaríngeo e fossa infratemporal</h2>
+          <p class="muted small">Compartimento do tumor (pré/pós-estiloide, fossa infratemporal/pterigopalatina), deslocamento da carótida, distâncias à carótida, jugular, parótida, forâmenes oval/redondo, trompa e carótida petrosa (estimados se não segmentados) e corredores endoscópicos vs abordagens laterais.</p>
+          <div class="row"><button class="btn primary" id="sb-run">Analisar base do crânio</button></div>
+          <div id="sb-report" class="small"></div>
+          <details class="small"><summary>Osso temporal — carcinoma do canal auditivo externo (Pittsburgh)</summary>
+            <div class="row">
+              <label>Erosão do CAE ósseo <select id="tb-erosion"><option>nenhuma</option><option>parcial</option><option>total</option></select></label>
+              <label>Partes moles (mm) <input type="number" id="tb-soft" value="0" min="0" step="1" style="width:4em" /></label>
+            </div>
+            <div class="row" id="tb-flags"></div>
+            <button class="btn" id="tb-run">Estadiar e propor ressecção</button>
+            <div id="tb-report"></div>
+          </details>
+        </section>
+
+        <section class="card" data-tab="oncologia" id="sk-card">
+          <h2>Pele, melanoma e glândula submandibular</h2>
+          <p class="muted small">Margens por histologia e zona (zona H), T, gânglio sentinela e bacias de drenagem prováveis a partir da posição do cursor, e retalho local pelo tamanho do defeito. Glândula submandibular: excisão vs nível I e nervos em risco.</p>
+          <div class="row">
+            <label class="small">Histologia <select id="sk-hist"><option>CBC</option><option>CEC</option><option>melanoma in situ</option><option>melanoma</option></select></label>
+            <label class="small">Diâmetro (mm) <input type="number" id="sk-diam" value="10" min="1" style="width:4em" /></label>
+            <label class="small">Breslow (mm) <input type="number" id="sk-breslow" step="0.1" min="0" style="width:4em" /></label>
+          </div>
+          <div class="row">
+            <label class="small"><input type="checkbox" id="sk-ulc" /> Ulcerado</label>
+            <label class="small"><input type="checkbox" id="sk-pni" /> Perineural</label>
+            <label class="small"><input type="checkbox" id="sk-poor" /> Pouco diferenciado/recidiva</label>
+          </div>
+          <div class="row">
+            <button class="btn primary" id="sk-run" title="Use a posição do cursor como localização da lesão">Planear (lesão no cursor)</button>
+            <button class="btn" id="sm-run">Analisar submandibular</button>
+          </div>
+          <div id="sk-report" class="small"></div>
+        </section>
+
+        <section class="card" data-tab="oncologia" id="tnm-card">
+          <h2>TNM sugerido (todas as localizações)</h2>
+          <p class="muted small">T da análise da região (ou escolhido), N das adenopatias confirmadas (tamanho, lado, nível) e estádio por localização (TNM 8, p16+ à parte). Registe depois o pTNM no registo de resultados para medir a concordância.</p>
+          <div class="row">
+            <label class="small">Local <select id="tnm-site"></select></label>
+            <label class="small">T <input id="tnm-t" style="width:4em" placeholder="auto" /></label>
+            <label class="small">M <select id="tnm-m"><option>M0</option><option>M1</option></select></label>
+            <label class="small">Idade <input type="number" id="tnm-age" style="width:4em" /></label>
+          </div>
+          <div class="row">
+            <label class="small"><input type="checkbox" id="tnm-ene" /> ENE clínica</label>
+            <button class="btn primary" id="tnm-run">Sugerir TNM</button>
+          </div>
+          <div id="tnm-report" class="small"></div>
+        </section>
+
+        <section class="card" data-tab="oncologia" id="ap-card">
+          <h2>Plano de via aérea (tiroide, orofaringe, cavidade oral)</h2>
+          <p class="muted small">Tubo a partir do calibre traqueal medido na análise da tiroide, técnica de intubação, critérios de traqueotomia e risco de intubação difícil — passa para a lista de verificação.</p>
+          <div class="row">
+            <label class="small">Região <select id="ap-region"><option value="tiroide">tiroide</option><option value="orofaringe">orofaringe / TORS</option><option value="cavidade oral">cavidade oral</option></select></label>
+            <label class="small">Mallampati <select id="ap-mall"><option value="">?</option><option>1</option><option>2</option><option>3</option><option>4</option></select></label>
+            <label class="small">Abertura da boca (mm) <input type="number" id="ap-mouth" style="width:4em" /></label>
+          </div>
+          <div class="row">
+            <label class="small"><input type="checkbox" id="ap-flap" /> Retalho livre</label>
+            <label class="small"><input type="checkbox" id="ap-rt" /> Pescoço irradiado</label>
+            <label class="small"><input type="checkbox" id="ap-stridor" /> Estridor</label>
+            <button class="btn primary" id="ap-run">Planear via aérea</button>
+          </div>
+          <div id="ap-report" class="small"></div>
+        </section>
+
+        <section class="card" data-tab="oncologia" id="mdt-card">
+          <h2>Relatório MDT por região</h2>
+          <p class="muted small">Relatório estruturado para a reunião, com imagens 3D, para a região analisada (como o da laringe).</p>
+          <div class="row">
+            <select id="mdt-region"><option value="ty">Tiroide</option><option value="pa">Parótida</option><option value="op">Orofaringe / TORS</option><option value="sn">Seios perinasais</option><option value="oc">Cavidade oral</option><option value="sb">Base do crânio / parafaríngeo</option></select>
+            <button class="btn primary" id="mdt-open">Abrir relatório</button>
+          </div>
         </section>
 
         <section class="card" data-tab="reconstrucao">
@@ -456,6 +564,19 @@
           <button class="btn wide" id="lx-recon-run">Calcular defeito e traqueostoma</button>
           <div id="lx-recon" class="small"></div>
           <button class="btn" id="lx-flap-svg" disabled>Molde 1:1 da ilha cutânea (SVG)</button>
+        </section>
+
+        <section class="card" data-tab="reconstrucao" id="ff-card">
+          <h2>Retalho livre: escolha e pedículo</h2>
+          <p class="muted small">Ordena ALT, antebraço radial, escápula, fíbula, DCIA, grande dorsal, reto e MSAP pelo defeito simulado (volume, ilha, osso, transfixivo) e calcula o pedículo necessário até aos vasos recetores, com a linha do pedículo em 3D.</p>
+          <div class="row">
+            <label class="small">IMC <input type="number" id="ff-bmi" style="width:4em" /></label>
+            <label class="small"><input type="checkbox" id="ff-pvd" /> Doença arterial periférica</label>
+            <label class="small"><input type="checkbox" id="ff-impl" /> Implantes</label>
+            <label class="small"><input type="checkbox" id="ff-rt" /> Pescoço irradiado</label>
+          </div>
+          <button class="btn primary" id="ff-run">Planear retalho livre</button>
+          <div id="ff-report" class="small"></div>
         </section>
 
         <section class="card" data-tab="reconstrucao" id="mirror-card">
@@ -801,6 +922,26 @@
           </div>
           <div id="val-report" class="small"></div>
           <div id="val-stats" class="small"></div>
+        </section>
+        <section class="card" data-tab="bloco" id="out-card">
+          <h2>Registo de resultados (todas as regiões)</h2>
+          <p class="muted small">Nervo facial (House-Brackmann), paralisia recorrente e hipocalcemia, hemorragia pós-TORS, margens, DOI patológica… com o TNM/plano sugerido ao lado do real para a concordância automática. Fica só neste navegador (use um código, não o nome).</p>
+          <div class="row">
+            <label class="small">Região <select id="out-region"></select></label>
+            <label class="small">Código <input id="out-code" style="width:7em" /></label>
+          </div>
+          <div id="out-fields" class="row small"></div>
+          <div class="row small">
+            <label>pT <input id="out-pt" style="width:4em" /></label>
+            <label>pN <input id="out-pn" style="width:4em" /></label>
+            <label>Estádio <input id="out-stage" style="width:4em" /></label>
+            <label>Plano feito <input id="out-plan" style="width:10em" /></label>
+          </div>
+          <div class="row">
+            <button class="btn primary" id="out-save">Guardar registo</button>
+            <button class="btn" id="out-csv">Exportar CSV</button>
+          </div>
+          <div id="out-stats" class="small"></div>
         </section>
 
         <section class="card" data-tab="cirurgia" id="cmp-card">

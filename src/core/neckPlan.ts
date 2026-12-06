@@ -177,15 +177,20 @@ export function neckDissectionPlan(inp: NeckInput): { sides: NeckSidePlan[]; not
   return { sides, notes };
 }
 
-/** Converte a lista de níveis proposta em chaves do mapa 3D de níveis ('II dta.', 'Ib esq.', …). */
+/**
+ * Converte a lista de níveis proposta em chaves do mapa 3D de níveis ('IIA dta.', 'IB esq.', 'IA',
+ * 'VI', …). As chaves sem lado (IA, VI) servem os dois lados.
+ */
 export function levelKeys(sides: NeckSidePlan[], available: string[]): string[] {
   const out: string[] = [];
   for (const s of sides) for (const l of s.levels) {
-    const short = l.replace(/[ab]$/, '');
+    const L = l.toUpperCase();
     for (const a of available) {
-      const m = /^(\S+)\s+(dta\.|esq\.)/.exec(a);
-      if (!m || m[2] !== s.side) continue;
-      if (m[1] === l || m[1] === short || m[1].replace(/[ab]$/, '') === short) if (!out.includes(a)) out.push(a);
+      const m = /^(\S+)(?:\s+(dta\.|esq\.))?/.exec(a);
+      if (!m || (m[2] && m[2] !== s.side)) continue;
+      const k = m[1].toUpperCase();
+      // nível exato, ou o mapa só tem o nível sem sub-nível (II ↔ IIA/IIB, V ↔ VA/VB)
+      if (k === L || k === L.replace(/[AB]$/, '') || k.replace(/[AB]$/, '') === L) if (!out.includes(a)) out.push(a);
     }
   }
   return out;

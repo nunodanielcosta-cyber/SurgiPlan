@@ -249,6 +249,22 @@ Cartões em **Oncologia** (código em `src/core/thyroid.ts`, `parotid.ts`, `orop
 
 Os nervos, as paratiroides e as artérias marcadas como «estimado» não se veem na TAC: servem para orientar, não substituem a identificação e a neuromonitorização.
 
+### Cavidade oral, base do crânio, pele, TNM e via aérea
+
+Cartões em **Oncologia** (código em `src/core/oralCavity.ts`, `neckPlan.ts`, `lateralSkullBase.ts`, `skinGland.ts`, `tnm.ts`, `airwayPlan.ts`; interface em `src/ui/headNeckTool.ts`):
+
+- **Cavidade oral e mandíbula** — subsítio (língua, pavimento, rebordo, jugal, palato, trígono retromolar); **profundidade de invasão (DOI)** medida a partir de um plano ajustado à mucosa normal adjacente (a parte exofítica não conta) ou indicada pela RM/ecografia; **T sugerido (TNM 8)**; distância à cortical, erosão cortical vs invasão medular; **mandibulectomia marginal ou segmentar** com a altura óssea que fica (mandíbula irradiada → segmentar); comprimento do segmento e número de segmentos passados ao **plano da fíbula**.
+- **Esvaziamento cervical por subsítio** — níveis de cada lado pelo local, T, DOI, linha média e gânglios confirmados; risco oculto por nível; estruturas a preservar (XI, VJI, ECM, marginal mandibular, canal torácico, frénico) ou a sacrificar se invadidas; níveis desenhados em 3D.
+- **Nasofaringe, parafaríngeo e fossa infratemporal** — compartimento (pré/pós-estiloide pela posição da carótida, fossa infratemporal/pterigopalatina), distâncias à carótida, jugular, parótida, ramo, forâmenes oval/redondo, trompa e carótida petrosa (estimados se não segmentados) e abordagens: endonasal, transpterigoide, Denker/pré-lacrimal, transcervical(-transparotídea), transmandibular, infratemporal (Fisch).
+- **Osso temporal** — estadiamento de Pittsburgh do carcinoma do canal auditivo externo, ressecção lateral/subtotal/total, nervo facial intratemporal e reconstrução.
+- **Pele, melanoma e glândula submandibular** — margens por histologia (CBC, CEC, melanoma por Breslow) e zona H, T, gânglio sentinela com as bacias de drenagem prováveis a partir da posição do cursor, retalho local pelo tamanho do defeito; glândula submandibular: excisão vs nível I e nervos marginal, lingual e hipoglosso.
+- **TNM sugerido** — N clínico das adenopatias confirmadas (não-HPV, p16+, tiroide, nasofaringe) e estádio por localização.
+- **Plano de via aérea** — tubo pelo calibre traqueal medido, técnica de intubação, critérios de traqueotomia (TORS, cavidade oral com retalho livre/segmentar, traqueomalácia) e risco de intubação difícil na lista de verificação.
+- **Relatório MDT por região** (tiroide, parótida, TORS, seios, cavidade oral, base do crânio) com imagens 3D, TNM, esvaziamento e via aérea.
+- **Segmentar com IA** (cartão dos seios) — corre os modelos que segmentam globos, nervos óticos e carótidas internas e repete a análise com as estruturas reais em vez dos trajetos estimados.
+
+Em **Reconstrução**, **Retalho livre: escolha e pedículo** ordena ALT, antebraço radial, escápula, fíbula, DCIA, grande dorsal, reto e MSAP pelo defeito simulado (volume, ilha, osso, transfixivo, doença arterial, IMC, implantes) e calcula o pedículo necessário até à artéria recetora, com a linha em 3D. Em **Bloco & doente**, o **Registo de resultados** guarda por região House-Brackmann, paralisia recorrente, hipocalcemia, hemorragia pós-TORS, margens, DOI patológica… com o TNM e o plano sugeridos ao lado dos reais e calcula as taxas e a concordância (exporta CSV).
+
 ### Radioterapia, validação e seguimento
 
 Cartões em **Bloco & doente** (código em `src/core/rtBed.ts`, `validation.ts`, `larynxPostop.ts`):

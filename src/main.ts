@@ -24,6 +24,7 @@ import { AirwayTool } from './ui/airwayTool';
 import { LarynxTool } from './ui/larynxTool';
 import { RegionsTool } from './ui/regionsTool';
 import { QualityTool } from './ui/qualityTool';
+import { HeadNeckTool } from './ui/headNeckTool';
 import { OncologyTool } from './ui/oncologyTool';
 import { ReconTool } from './ui/reconTool';
 import { HospitalTool } from './ui/hospitalTool';
@@ -547,7 +548,7 @@ const hospitalTool = new HospitalTool({
   },
   planLog: () => [
     ...state.notes,
-    ...[checklistTool.summary(), larynxTool.summary(), regionsTool.summary(), qualityTool.summary(), fusionTool.summary(), implantTool.summary(), postopTool.summary(), compareTool.summary()].filter(Boolean),
+    ...[checklistTool.summary(), larynxTool.summary(), regionsTool.summary(), headNeckTool.summary(), qualityTool.summary(), fusionTool.summary(), implantTool.summary(), postopTool.summary(), compareTool.summary()].filter(Boolean),
     ...state.history.filter((h) => !h.undone).map((h) => h.text),
   ],
   structVolume: (id) => structVolumeCm3(id),
@@ -775,6 +776,32 @@ const qualityTool = new QualityTool({
   log: logNote,
   busy: (on, msg) => setBusy(on ? 1 : -1, msg),
 });
+const headNeckTool = new HeadNeckTool({
+  viewer,
+  volume: () => state.volume,
+  labels: () => state.labels,
+  structs: () => state.structs,
+  depth: () => state.depth,
+  names: () => new Map(state.structDefs.map((d) => [d.id, d.name])),
+  midX: () => state.midX,
+  nodes: () => lnCandidates.map((x) => ({ center: x.c.center, longAxisMm: x.c.longAxisMm, side: x.c.side, level: x.c.level, confirmed: x.status === 'confirmada', suspicious: x.c.suspicious })),
+  activeDiffs: () => state.history.filter((h) => !h.undone).map((h) => h.diff),
+  cursorLPS: () => cursorWorld(),
+  regions: () => ({ thyroid: regionsTool.thyroid, oro: regionsTool.oro, parotid: regionsTool.parotid, sino: regionsTool.sino }),
+  larynxT: () => larynxTool.stage?.t ?? null,
+  runAI: (ids) => aiTool.runModels(ids),
+  rerunSino: () => $('sn-run').click(),
+  setFibulaSegments: (n) => {
+    ($('fb-seg') as HTMLSelectElement).value = String(Math.min(4, n));
+  },
+  patientName: () => (state.refs?.study.patientName ?? '').replace(/\^/g, ' '),
+  addStructure: (n, v, o) => addStructure(n, v, o),
+  checklistChanged: () => refreshChecklist(),
+  toast: (m, ok) => toast(m, ok),
+  log: logNote,
+  busy: (on, msg) => setBusy(on ? 1 : -1, msg),
+  goTo: goToLPS,
+});
 let boneHiddenBefore: Map<number, boolean> | null = null;
 function hideBoneLayers(hide: boolean) {
   const ids = [LABEL_BONE, LABEL_RECON];
@@ -841,6 +868,7 @@ const checklistTool = new ChecklistTool(() => {
     airwayAnalysed: !!airwayTool.report,
     savedToFile: planSavedToFile,
     reportOpened,
+    airwayRisk: headNeckTool.airway ? { difficulty: headNeckTool.airway.difficulty, intubation: headNeckTool.airway.intubation, tracheostomy: headNeckTool.airway.tracheostomy.recommended, reasons: headNeckTool.airway.reasons } : null,
   };
 });
 let checklistTimer: ReturnType<typeof setTimeout> | null = null;
@@ -1107,6 +1135,7 @@ async function runSegmentation() {
     $('aw-report').innerHTML = '';
     larynxTool.reset();
     regionsTool.reset();
+    headNeckTool.reset();
     qualityTool.reset();
   } catch (e) {
     toast(`Erro na segmentação: ${(e as Error).message}`);
@@ -2572,7 +2601,7 @@ renderLog();
 setMode('navigate');
 
 // API mínima para testes automáticos
-(window as any).surgiplan = { aiTool, state, viewer, loadPhantom, applyTool, setMode, undo, raymarch, editCtx, slicePick, flapTool, fibulaTool, oncologyTool, addStructure, reconTool, orTool, fusionTool, mirrorTool, implantTool, panoTool, postopTool, compareTool, voice, mandibleTool, buildPlan, openPlan, checklistTool, palette, larynxTool, regionsTool, qualityTool };
+(window as any).surgiplan = { aiTool, state, viewer, loadPhantom, applyTool, setMode, undo, raymarch, editCtx, slicePick, flapTool, fibulaTool, oncologyTool, addStructure, reconTool, orTool, fusionTool, mirrorTool, implantTool, panoTool, postopTool, compareTool, voice, mandibleTool, buildPlan, openPlan, checklistTool, palette, larynxTool, regionsTool, qualityTool, headNeckTool };
 
 // arranque automático com o fantoma (?demo)
 if (new URLSearchParams(location.search).has('demo')) loadPhantom().catch((e) => toast(e.message));

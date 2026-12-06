@@ -241,6 +241,13 @@ export class AiTool {
     });
   }
 
+  /** corre um conjunto de modelos (ex.: a partir de um cartão regional) */
+  async runModels(ids: string[]) {
+    this.selected = new Set(ids);
+    this.render();
+    await this.run();
+  }
+
   async run() {
     if (this.running) return;
     const r = this.roi();

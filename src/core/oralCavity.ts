@@ -56,7 +56,9 @@ export function oralCavityAnalysis(inp: RegionInput, o: { priorRT?: boolean; doi
   const hyo = voxelsOf(structs, idsMatching(names, /hioide|hyoid/i)).map((i) => posOf(g, i));
   const hyoidZ = hyo.length ? centroid(hyo)[2] : -Infinity;
   const yBack = mandPts.length ? Math.max(...mandPts.map((p) => p[1])) - 8 : Infinity;
-  const groups = tumorGroups(g, structs, names).filter((t) => t.c[2] > hyoidZ + 8 && t.c[2] < hyoidZ + 75 && t.c[1] < yBack);
+  const yFront = mandPts.length ? Math.min(...mandPts.map((p) => p[1])) : -88;
+  // dentro do arco (à frente) ou lateral junto ao ramo (trígono retromolar / jugal); o espaço parafaríngeo fica de fora
+  const groups = tumorGroups(g, structs, names).filter((t) => t.c[2] > hyoidZ + 8 && t.c[2] < hyoidZ + 75 && t.c[1] < yBack && (t.c[1] < yFront + 50 || Math.abs(t.c[0] - midX) > 30));
   const vox = groups.flatMap((t) => t.vox);
   if (vox.length < 5) throw new Error('Não há estrutura «Tumor» na cavidade oral (acima do hioide, dentro do arco da mandíbula).');
   const tp = vox.map((i) => posOf(g, i));

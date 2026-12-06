@@ -40,9 +40,11 @@ export function skullBaseAnalysis(inp: RegionInput): SkullBaseReport {
   const mand = pts(/^mandíbula|mandible/i, undefined, 3);
   const hyo = pts(/hioide|hyoid/i);
   const hyoidZ = hyo.length ? centroid(hyo)[2] : -80;
-  // tumores acima do hioide + 45 mm e atrás da arcada (não cavidade oral)
-  const yArch = mand.length ? Math.min(...mand.map((p) => p[1])) + 30 : -50;
-  const groups = tumorGroups(g, structs, names).filter((t) => t.c[2] > hyoidZ + 45 && t.c[1] > yArch);
+  // tumores acima do hioide + 45 mm e fora da cavidade oral (acima do palato ou atrás da arcada)
+  const yFront = mand.length ? Math.min(...mand.map((p) => p[1])) : -88;
+  const mandTop = mand.length ? Math.max(...mand.filter((p) => p[1] < yFront + 20).map((p) => p[2])) : -40;
+  const palateZ = mandTop + 16;
+  const groups = tumorGroups(g, structs, names).filter((t) => t.c[2] > hyoidZ + 45 && (t.c[2] > palateZ || t.c[1] > yFront + 55));
   const vox = groups.flatMap((t) => t.vox);
   if (vox.length < 5) throw new Error('Não há «Tumor» na base do crânio / nasofaringe / espaço parafaríngeo (acima do palato, atrás da arcada).');
   const tp = vox.map((i) => posOf(g, i));

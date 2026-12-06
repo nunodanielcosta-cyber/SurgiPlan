@@ -120,7 +120,7 @@ describe('esvaziamento cervical por subsítio', () => {
     const d = p.sides.find((s) => s.side === 'dta.')!;
     expect(d.dissection).toBe('central');
     expect(d.preserve.join()).toMatch(/recorrente/);
-    expect(levelKeys([{ ...d, levels: ['IIa', 'III'] }], ['II dta.', 'II esq.', 'III dta.', 'IV dta.'])).toEqual(['II dta.', 'III dta.']);
+    expect(levelKeys([{ ...d, levels: ['Ia', 'IIa', 'III', 'VI'] }], ['IA', 'IIA dta.', 'IIB dta.', 'IIA esq.', 'III dta.', 'IV dta.', 'VI'])).toEqual(['IA', 'IIA dta.', 'III dta.', 'VI']);
   });
 });
 
@@ -139,6 +139,18 @@ describe('base do crânio e osso temporal', () => {
     expect(post.carotidDisplaced).toBe('anterior');
     expect(post.distances[0].mm!).toBeLessThan(4);
     expect(skullBaseAnalysis(withTumor([-38, -35, -10], 6)).compartment).toBe('fossa infratemporal');
+  });
+  it('dois tumores (língua + parafaríngeo): cada módulo escolhe o seu', () => {
+    const inp = withTumor([-8, -55, -27], 5);
+    const s2 = inp.structs.slice();
+    for (const i of sphereVoxels(vol, [-22, 4, -25], 5)) s2[i] = 21;
+    const both = { ...inp, structs: s2, names: new Map([...names, [21, 'Tumor parafaríngeo']]) };
+    const sb = skullBaseAnalysis(both);
+    expect(sb.compartment).toBe('parafaríngeo pós-estiloide');
+    expect(sb.maxMm).toBeLessThan(15);
+    const oc = oralCavityAnalysis(both);
+    expect(oc.maxMm).toBeLessThan(15);
+    expect(oc.subsite).toBe('língua (2/3 anteriores)');
   });
   it('Pittsburgh', () => {
     const f = { boneErosion: 'nenhuma' as const, softTissueMm: 0, middleEar: false, mastoid: false, medialWall: false, cochlea: false, petrousApex: false, carotidCanal: false, jugularForamen: false, dura: false, tmj: false, parotid: false, facialParesis: false, nodes: false };
