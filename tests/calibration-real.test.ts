@@ -79,6 +79,40 @@ describe.skipIf(!RT)('calibração: RTSTRUCT/SEG reais', () => {
  * Mede o erro da carótida comum do modelo contra o lúmen contrastado mais medial (HU 150–600) no mesmo corte.
  */
 const HN = process.env.SURGIPLAN_HN_DICOM;
+describe.skipIf(!HN)('calibração: detalhe sub-voxel das malhas em TAC reais', () => {
+  it('os vértices do osso e do corpo ficam na fronteira de intensidade', async () => {
+    const { meshLabel, meshBody } = await import('../src/core/meshing');
+    const { refineToIso, trilinear } = await import('../src/core/meshRefine');
+    const { segment, defaultSegParams } = await import('../src/core/segmentation');
+    for (const dir of HN!.split(',')) {
+      const vol = await loadCT(files(dir));
+      const p = defaultSegParams(vol);
+      const seg = segment(vol, p);
+      for (const [name, mesh, iso] of [
+        ['osso', meshLabel(seg.labels, vol.dims, vol.spacing, vol.origin, [4], 1), p.boneThreshold],
+        ['corpo', meshBody(seg.labels, vol.dims, vol.spacing, vol.origin, 1).mesh, p.bodyThreshold],
+      ] as const) {
+        // fidelidade: |HU no vértice − limiar| (mediana), antes e depois
+        const fid = (m: typeof mesh) => {
+          const e: number[] = [];
+          for (let v = 0; v < m.positions.length / 3; v += 7) {
+            const h = trilinear(vol, m.positions[3 * v], m.positions[3 * v + 1], m.positions[3 * v + 2]);
+            if (Number.isFinite(h)) e.push(Math.abs(h - iso));
+          }
+          e.sort((a, b) => a - b);
+          return e[Math.floor(e.length / 2)];
+        };
+        const t0 = performance.now();
+        const r = refineToIso(mesh, vol, { iso });
+        const ms = performance.now() - t0;
+        const a = fid(mesh), b = fid(r.mesh);
+        console.log(`${dir.split('/').slice(-2).join('/')} ${name}: ${r.stats.moved}/${r.stats.total} vértices (${(100 * r.stats.moved / r.stats.total).toFixed(0)} %), desvio ${r.stats.meanShiftMm.toFixed(2)} mm, |HU−limiar| mediana ${a.toFixed(0)} → ${b.toFixed(0)}, ${ms.toFixed(0)} ms`);
+        expect(b).toBeLessThan(a);
+      }
+    }
+  }, 900000);
+});
+
 describe.skipIf(!HN)('calibração: modelo do pescoço em TAC reais', () => {
   it('marcos sem IA e erro da carótida', async () => {
     const { segment, defaultSegParams } = await import('../src/core/segmentation');

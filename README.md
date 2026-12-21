@@ -335,6 +335,14 @@ Código em `src/core/salvage.ts`, `maxillectomy.ts`, `fibulaImplants.ts`, `neckP
 - **Tampas nos planos de corte** — a superfície cortada de cada estrutura opaca aparece preenchida com a sua cor
   (técnica de stencil), em vez de oca; desliga-se no cartão «Planos de corte».
 
+### Detalhe das malhas 3D
+
+As malhas saem das etiquetas com **desfoque restrito** (a superfície fica a menos de ½ voxel da máscara, pelo que
+ossos finos não desaparecem nem engrossam) e, na TAC, com **projeção sub-voxel** («Detalhe sub-voxel», ligado por
+omissão): os vértices do osso e da superfície do corpo vão até ao ponto onde a intensidade cruza o limiar da
+segmentação, usando o volume parcial (`src/core/meshRefine.ts`). Paredes de ressecções simuladas não são puxadas de
+volta. Medições e próximas iterações em [`docs/3d-detail-log.md`](docs/3d-detail-log.md).
+
 ### Modelo anatómico do pescoço (etapa «Modelo»)
 
 Lógica complementar à segmentação: um **atlas anatómico de referência** do pescoço (adulto médio: nervos vago,

@@ -16,6 +16,8 @@ export function meshLabel(
   smoothing: number,
   /** se dado, só conta voxels onde mask != 0 (ex.: estruturas sem a parte ressecada) */
   mask?: Uint8Array,
+  /** desfoque restrito à máscara (preserva estruturas finas); por omissão ligado */
+  constrained = true,
 ): MeshData {
   // caixa envolvente combinada
   let bb: { min: Vec3; max: Vec3 } | null = null;
@@ -52,6 +54,16 @@ export function meshLabel(
     }
   }
   const f = smoothing > 0 ? gaussianBlur3D(field, sub, smoothing) : field;
+  if (smoothing > 0 && constrained) {
+    // desfoque restrito: cada voxel marcado fica dentro (≥ 0,52) e cada voxel não marcado fica fora (≤ 0,48).
+    // A superfície continua suave (posição interpolada pelo campo desfocado) mas fica a menos de meio voxel da
+    // máscara: ossos finos (pavimento da órbita, septo, estiloide, lâminas) já não desaparecem nem engrossam.
+    for (let q2 = 0; q2 < f.length; q2++) {
+      if (field[q2]) {
+        if (f[q2] < 0.52) f[q2] = 0.52;
+      } else if (f[q2] > 0.48) f[q2] = 0.48;
+    }
+  }
   const o: Vec3 = [origin[0] + sx * spacing[0], origin[1] + sy * spacing[1], origin[2] + sz * spacing[2]];
   return taubinSmooth(surfaceNets(f, sub, 0.5, o, spacing), smoothing > 0 ? 6 : 0);
 }

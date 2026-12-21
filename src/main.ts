@@ -3,6 +3,8 @@ import { registerServiceWorker } from './pwa/register';
 import { getLang, initI18n } from './i18n/i18n';
 import { describeDevice, detectDevice, initialQuality, loadingFinished, loadingStarted, onTimes, perfReport, recordTime, rememberQuality, rememberThreads, savedThreads, timesTable, type DeviceInfo } from './ui/perf';
 import './styles.css';
+import { refineToIso } from './core/meshRefine';
+import type { MeshData } from './core/surfaceNets';
 import { LABELS, LABEL_AIR, LABEL_BONE, LABEL_FAT, LABEL_RECON, LABEL_SKIN, LABEL_SOFT, type LabelDef } from './core/labels';
 import { defaultSegParams, type SegParams } from './core/segmentation';
 import {
@@ -1264,7 +1266,7 @@ async function remesh(ids: Iterable<number>) {
       if (r.meshes.some((m) => m.id === LABEL_SKIN)) flapTool.invalidate();
       for (const m of r.meshes) {
         const def = state.defs.find((d) => d.id === m.id)!;
-        viewer.setMesh(def, m.mesh, m.vertexLabels);
+        viewer.setMesh(def, subVoxel(m.id, m.mesh, vol), m.vertexLabels);
       }
     }
   } catch (e) {
@@ -1272,6 +1274,23 @@ async function remesh(ids: Iterable<number>) {
   } finally {
     meshing = false;
   }
+}
+
+/**
+ * Detalhe sub-voxel (TAC): o osso e a superfície do corpo passam para a fronteira de intensidade
+ * (limiares da segmentação). Paredes de ressecções simuladas não têm cruzamento e ficam onde estão.
+ */
+const lastSubVox = new Map<number, { moved: number; total: number; meanShiftMm: number }>();
+function subVoxel(id: number, mesh: MeshData, vol: Volume): MeshData {
+  if (vol.modality !== 'CT' || !($('p-subvox') as HTMLInputElement | null)?.checked || !mesh.positions.length) return mesh;
+  const p = state.params;
+  const iso = id === LABEL_BONE ? p?.boneThreshold : id === LABEL_SKIN ? p?.bodyThreshold : undefined;
+  if (iso === undefined || !Number.isFinite(iso)) return mesh;
+  const t0 = performance.now();
+  const r = refineToIso(mesh, vol, { iso });
+  recordTime('subvox', performance.now() - t0, `${id === LABEL_BONE ? 'osso' : 'corpo'}: ${r.stats.moved}/${r.stats.total} vértices, desvio médio ${r.stats.meanShiftMm.toFixed(2)} mm`);
+  lastSubVox.set(id, r.stats);
+  return r.mesh;
 }
 
 // ---------------------------------------------------------------- estruturas nomeadas
@@ -2474,6 +2493,7 @@ $('btn-phantom').onclick = () => loadPhantom().catch((e) => toast(e.message));
 };
 $('btn-segment').onclick = () => runSegmentation();
 ($('p-smooth') as HTMLInputElement).onchange = () => remesh(state.defs.map((d) => d.id));
+($('p-subvox') as HTMLInputElement).onchange = () => remesh([LABEL_BONE, LABEL_SKIN]);
 $('btn-stl-all').onclick = () => downloadSTL(state.defs.filter((d) => d.visible).map((d) => d.id), 'modelo');
 $('btn-shot').onclick = () => {
   const a = document.createElement('a');
@@ -2696,7 +2716,7 @@ renderLog();
 setMode('navigate');
 
 // API mínima para testes automáticos
-(window as any).surgiplan = { aiTool, state, viewer, loadPhantom, applyTool, setMode, undo, redo, raymarch, editCtx, slicePick, flapTool, fibulaTool, oncologyTool, addStructure, reconTool, orTool, fusionTool, mirrorTool, implantTool, panoTool, postopTool, compareTool, voice, mandibleTool, buildPlan, openPlan, checklistTool, palette, larynxTool, regionsTool, qualityTool, headNeckTool, headNeck4Tool, analysis, proceduresTool, modelTool };
+(window as any).surgiplan = { lastSubVox, aiTool, state, viewer, loadPhantom, applyTool, setMode, undo, redo, raymarch, editCtx, slicePick, flapTool, fibulaTool, oncologyTool, addStructure, reconTool, orTool, fusionTool, mirrorTool, implantTool, panoTool, postopTool, compareTool, voice, mandibleTool, buildPlan, openPlan, checklistTool, palette, larynxTool, regionsTool, qualityTool, headNeckTool, headNeck4Tool, analysis, proceduresTool, modelTool };
 
 // arranque automático com o fantoma (?demo)
 if (new URLSearchParams(location.search).has('demo')) loadPhantom().catch((e) => toast(e.message));

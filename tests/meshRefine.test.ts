@@ -1,0 +1,101 @@
+import { describe, expect, it } from 'vitest';
+import { meshLabel } from '../src/core/meshing';
+import { refineToIso } from '../src/core/meshRefine';
+import type { Dims, Vec3 } from '../src/core/volume';
+
+/** TAC sintética com volume parcial (4³ subamostras por voxel): osso 1000 HU, tecido 0 HU. */
+function synth(dims: Dims, sp: number, inside: (x: number, y: number, z: number) => boolean) {
+  const [nx, ny, nz] = dims;
+  const hu = new Float32Array(nx * ny * nz), lab = new Uint8Array(nx * ny * nz);
+  const origin: Vec3 = [-(nx - 1) * sp / 2, -(ny - 1) * sp / 2, -(nz - 1) * sp / 2];
+  for (let k = 0; k < nz; k++)
+    for (let j = 0; j < ny; j++)
+      for (let i = 0; i < nx; i++) {
+        let n = 0;
+        for (let a = 0; a < 4; a++)
+          for (let b = 0; b < 4; b++)
+            for (let c = 0; c < 4; c++)
+              if (inside(origin[0] + (i + (a + 0.5) / 4 - 0.5) * sp, origin[1] + (j + (b + 0.5) / 4 - 0.5) * sp, origin[2] + (k + (c + 0.5) / 4 - 0.5) * sp)) n++;
+        const id = i + nx * (j + ny * k);
+        hu[id] = (1000 * n) / 64;
+        lab[id] = hu[id] >= 250 ? 4 : 3; // segmentação por limiar, como na app
+      }
+  return { hu, lab, origin, spacing: [sp, sp, sp] as Vec3, dims };
+}
+
+describe('detalhe sub-voxel das malhas (projeção na fronteira de intensidade)', () => {
+  it('esfera grande: continua exata (não piora o que já estava bem)', () => {
+    const R = 9.3, s = synth([24, 24, 24], 1.5, (x, y, z) => x * x + y * y + z * z <= R * R);
+    const base = meshLabel(s.lab, s.dims, s.spacing, s.origin, [4], 1);
+    const ref = refineToIso(base, { data: s.hu, dims: s.dims, spacing: s.spacing, origin: s.origin }, { iso: 500 }).mesh;
+    const err = (m: typeof base) => {
+      let e = 0, b = 0;
+      const n = m.positions.length / 3;
+      for (let v = 0; v < n; v++) {
+        const d = Math.hypot(m.positions[3 * v], m.positions[3 * v + 1], m.positions[3 * v + 2]) - R;
+        e += Math.abs(d);
+        b += d;
+      }
+      return { mae: e / n, bias: b / n };
+    };
+    const e0 = err(base), e1 = err(ref);
+    console.log('esfera: antes', e0, 'depois', e1);
+    expect(e1.mae).toBeLessThan(0.1);
+    expect(Math.abs(e1.bias)).toBeLessThan(0.1);
+  });
+
+  it('placa fina de 2 mm (voxel 1,5 mm): a espessura é recuperada', () => {
+    const s = synth([20, 20, 20], 1.5, (_x, _y, z) => Math.abs(z - 0.3) <= 1);
+    const base = meshLabel(s.lab, s.dims, s.spacing, s.origin, [4], 1);
+    const ref = refineToIso(base, { data: s.hu, dims: s.dims, spacing: s.spacing, origin: s.origin }, { iso: 500 }).mesh;
+    const thick = (m: typeof base) => {
+      let top = 0, nt = 0, bot = 0, nb = 0;
+      for (let v = 0; v < m.positions.length / 3; v++) {
+        const x = m.positions[3 * v], y = m.positions[3 * v + 1], z = m.positions[3 * v + 2];
+        if (Math.abs(x) > 6 || Math.abs(y) > 6) continue;
+        if (z > 0.3) (top += z), nt++;
+        else (bot += z), nb++;
+      }
+      return top / nt - bot / nb;
+    };
+    const t0 = thick(base), t1 = thick(ref);
+    console.log('placa: espessura antes', t0.toFixed(2), 'depois', t1.toFixed(2));
+    expect(Math.abs(t1 - 2)).toBeLessThan(0.25);
+    expect(Math.abs(t1 - 2)).toBeLessThan(Math.abs(t0 - 2));
+  });
+
+  it('bastão ósseo fino (Ø 2,4 mm, voxel 1,5 mm): o diâmetro é recuperado', () => {
+    const r0 = 1.2, s = synth([16, 16, 24], 1.5, (x, y) => (x - 0.2) ** 2 + (y + 0.4) ** 2 <= r0 * r0);
+    const base = meshLabel(s.lab, s.dims, s.spacing, s.origin, [4], 1);
+    const ref = refineToIso(base, { data: s.hu, dims: s.dims, spacing: s.spacing, origin: s.origin }, { iso: 500 }).mesh;
+    const rad = (m: typeof base) => {
+      let sum = 0, n = 0;
+      for (let v = 0; v < m.positions.length / 3; v++) {
+        if (Math.abs(m.positions[3 * v + 2]) > 8) continue;
+        sum += Math.hypot(m.positions[3 * v] - 0.2, m.positions[3 * v + 1] + 0.4);
+        n++;
+      }
+      return sum / n;
+    };
+    const a = rad(base), b = rad(ref);
+    console.log('bastão: raio antes', a.toFixed(2), 'depois', b.toFixed(2), 'real', r0);
+    expect(Math.abs(b - r0)).toBeLessThan(Math.abs(a - r0));
+    expect(Math.abs(b - r0)).toBeLessThan(0.3);
+  });
+
+  it('parede de ressecção (a TAC continua com osso) não é puxada de volta', () => {
+    const s = synth([20, 20, 20], 1.5, (x, y, z) => x * x + y * y + z * z <= 81);
+    // ressecção simulada: metade x > 0 retirada das etiquetas, a intensidade fica
+    for (let k = 0; k < 20; k++) for (let j = 0; j < 20; j++) for (let i = 10; i < 20; i++) s.lab[i + 20 * (j + 20 * k)] = 0;
+    const base = meshLabel(s.lab, s.dims, s.spacing, s.origin, [4], 1);
+    const r = refineToIso(base, { data: s.hu, dims: s.dims, spacing: s.spacing, origin: s.origin }, { iso: 500 });
+    let maxX = -Infinity;
+    for (let v = 0; v < r.mesh.positions.length / 3; v++) {
+      const x = r.mesh.positions[3 * v], y = r.mesh.positions[3 * v + 1], z = r.mesh.positions[3 * v + 2];
+      if (Math.hypot(y, z) < 5) maxX = Math.max(maxX, x);
+    }
+    let maxX0 = -Infinity;
+    for (let v = 0; v < base.positions.length / 3; v++) if (Math.hypot(base.positions[3 * v + 1], base.positions[3 * v + 2]) < 5) maxX0 = Math.max(maxX0, base.positions[3 * v]);
+    expect(Math.abs(maxX - maxX0)).toBeLessThan(0.3);
+  });
+});

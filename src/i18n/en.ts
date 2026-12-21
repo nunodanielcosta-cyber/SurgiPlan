@@ -737,6 +737,8 @@ export const EN: Record<string, string> = {
   'aplicar a calibração local à incerteza (estruturas com ≥ 3 registos)': 'apply local calibration to the uncertainty (structures with ≥ 3 entries)',
   'Apagar registos': 'Delete entries',
   'Modo de estudo': 'Study mode',
+  'Detalhe sub-voxel': 'Sub-voxel detail',
+  'Detalhe sub-voxel (osso e corpo)': 'Sub-voxel detail (bone and body)',
   'Seguir o plano: recalcular o risco e retirar do modelo as estruturas ressecadas a cada operação (e ao desfazer)': 'Follow the plan: recompute risk and remove resected structures from the model after every operation (and on undo)',
   'Em risco neste passo (modelo):': 'At risk in this step (model):',
   'ressecada no plano': 'resected in the plan',

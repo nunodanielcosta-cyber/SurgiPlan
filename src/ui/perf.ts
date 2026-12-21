@@ -102,6 +102,7 @@ const NAMES: Record<string, string> = {
   segment: 'Separar os tecidos',
   'mesh:tissue': 'Malhas 3D dos tecidos',
   'mesh:struct': 'Malhas 3D das estruturas',
+  subvox: 'Detalhe sub-voxel (osso e corpo)',
   critdist: 'Distâncias às estruturas críticas',
   register: 'Registo de imagens',
   aiInput: 'Preparar a imagem para a IA',
