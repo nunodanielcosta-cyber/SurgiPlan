@@ -572,6 +572,7 @@ const hospitalTool = new HospitalTool({
     ...state.history.filter((h) => !h.undone).map((h) => h.text),
   ],
   structVolume: (id) => structVolumeCm3(id),
+  extraSections: () => [['Modelo anatómico do pescoço', modelTool.reportHtml()]],
   toast: (m, ok) => toast(m, ok),
   busy: (on, msg) => setBusy(on ? 1 : -1, msg),
 });
@@ -850,6 +851,9 @@ const modelTool = new ModelTool({
     state.notes.push(html);
     renderLog();
   },
+  analysis,
+  activeDiffs: () => state.history.filter((h) => !h.undone).map((h) => h.diff),
+  boneMesh: () => viewer.getMeshData(LABEL_BONE),
 });
 const proceduresTool = new ProceduresTool({
   analysis,

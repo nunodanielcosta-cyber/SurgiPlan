@@ -362,6 +362,27 @@ Camada à parte (não altera o exame nem as outras etapas). As estruturas críti
 estruturas do plano (alertas, exportação RTSTRUCT/SEG). **São estimativas**: confirmar com neuromonitorização,
 Doppler e identificação cirúrgica.
 
+Acrescentos do «Modelo» (`src/core/neckModelPlus.ts`, variantes e marcos sem IA em `neckAtlas.ts`):
+
+- **Marcos sem IA** — sem segmentação, o mento, os gónios e o hioide são procurados no osso (colunas de osso
+  anterior na linha média e componente 3D da mandíbula); a cricoide pelo anel calcificado à volta do lúmen, ou
+  estimada 4 cm abaixo do hioide (assinalado como estimativa).
+- **Variantes** — artéria subclávia direita aberrante (vaso com contraste retroesofágico junto à linha média, abaixo
+  da cricoide) → laríngeo inferior direito **não recorrente** desenhado a partir do vago ao nível da laringe (também
+  forçável à mão); altura da bifurcação carotídea em relação ao hioide (medida se a carótida interna/externa estiver
+  segmentada); tronco linguofacial e origem da tiroideia superior indicados como não avaliáveis.
+- **Estruturas em risco no plano** — as ressecções/esvaziamentos simulados ativos são cruzados com o modelo: distância
+  com sinal ao campo, fração dentro e P(no campo) ≈ Φ(−d/σ); vai para o registo do plano e o relatório (consentimento).
+- **Níveis ganglionares em 3D** — o mapa de níveis usa as estruturas do modelo quando a IA não segmentou o hioide,
+  a cricoide, os ECM, as submandibulares, as carótidas ou as jugulares; malhas, volumes e conversão em estruturas.
+- **Espaços fasciais** — carotídeo, visceral, retrofaríngeo, pré-vertebral e parafaríngeo (aproximação geométrica numa
+  grelha de 2 mm) e o volume/fração do tumor em cada um.
+- **Registo de exatidão** — depois da cirurgia, regista-se onde a estrutura estava (cursor): erro em mm vs incerteza
+  prevista, cobertura a 2σ e fator de calibração por estrutura; guardado só no aparelho (sem dados do doente),
+  exportável em CSV e aplicável à incerteza (calibração local, ≥ 3 registos).
+- **Exportação glTF** (`.glb`, com cores; opcionalmente com o osso), **secção no relatório do plano**, cálculo no
+  **processo em segundo plano** e **modo de estudo** («onde está o nervo X?», corrigido pelo modelo).
+
 ### Reconstrução
 
 - **Análise do defeito** das ressecções simuladas: volume, pele (área e dimensões), forro mucoso, osso (comprimento
@@ -500,6 +521,7 @@ src/core/fibulaCT.ts      fíbula e perfurantes na TAC da perna
 src/core/engrave.ts       fonte de traços para gravar texto nos guias
 src/core/cleanup.ts       limpeza das estruturas (ilhas e buracos)
 src/core/neckAtlas.ts     modelo anatómico do pescoço: atlas, marcos, thin-plate spline, relações, incerteza
+src/core/neckModelPlus.ts estruturas em risco no plano, níveis e espaços fasciais pelo modelo, registo de exatidão
 src/core/symmetry.ts      plano médio-sagital ajustado e molde em espelho
 src/core/panoramic.ts     arcada e reformatação panorâmica da mandíbula
 src/core/implant.ts       implantes: eixo, verificações, guia de perfuração

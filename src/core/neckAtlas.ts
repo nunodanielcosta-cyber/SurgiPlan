@@ -232,6 +232,19 @@ export interface ModelInput {
   manual?: Partial<Record<LandmarkKey, Vec3>>;
   /** o tumor desloca as estruturas para a sua superfície (true) ou só as assinala (false) */
   tumorDisplaces?: boolean;
+  /** intensidades (HU) do volume, para variantes vasculares (subclávia aberrante) */
+  hu?: ArrayLike<number> | null;
+  /** recorrente direito não recorrente: 'auto' (segue a deteção da subclávia aberrante), true ou false */
+  nonRecurrentRight?: boolean | 'auto';
+}
+
+export interface Variant {
+  id: string;
+  name: string;
+  status: 'detetada' | 'não detetada' | 'indeterminada' | 'forçada' | 'medida' | 'estimada';
+  detail: string;
+  implication?: string;
+  pos?: Vec3;
 }
 
 export interface LandmarkResult {
@@ -275,8 +288,10 @@ export interface NeckModel {
   imageAnchors: string[];
   looMeanMm: number | null;
   looMaxMm: number | null;
-  warp: Warp;
+  /** deformação ajustada (ausente quando o modelo vem do processo em segundo plano) */
+  warp?: Warp;
   warnings: string[];
+  variants: Variant[];
 }
 
 // ---------------------------------------------------------------- acesso ao volume
@@ -478,6 +493,8 @@ function detectLandmarks(inp: ModelInput, G: Grid, img: Map<string, ImageStruct>
       L.set('Cr', { p: mul(ant.reduce((a, p) => add(a, p), [0, 0, 0] as Vec3), 1 / ant.length), how: 'cricoide segmentada' });
     }
   }
+  // sem IA: mento, gónios e hioide a partir do osso; cricoide calcificada (ou estimada) a partir da via aérea
+  boneLandmarks(inp, G, L, trachea);
   // os marcos à mão definem os níveis onde se procuram a coluna, a pele e a traqueia
   applyManual();
   const lab = inp.labels;
@@ -570,6 +587,186 @@ function detectLandmarks(inp: ModelInput, G: Grid, img: Map<string, ImageStruct>
     }
   }
   return L;
+}
+
+/**
+ * Subclávia direita aberrante: vaso com contraste (150–700 HU) atrás do esófago/traqueia, junto à linha média,
+ * em ≥ 6 mm de altura, entre 2,5 cm abaixo da cricoide e 3 cm abaixo da incisura jugular. Sem contraste ou sem
+ * cobertura dessa zona: indeterminada. Uma estrutura com «aberrante»/«lusória» no nome conta como detetada.
+ */
+function detectLusoria(inp: ModelInput, G: Grid, img: Map<string, ImageStruct>, trachea: Lumen2D[], pvLine: (z: number) => number, zCr: number, sn: Vec3 | null): { found: boolean | null; detail: string; pos?: Vec3 } {
+  for (const [, n] of inp.names) if (/subcl[aá]via.*aberrante|lus[oó]ria/i.test(n)) return { found: true, detail: `Estrutura segmentada: ${n}.` };
+  const hu = inp.hu;
+  if (!hu) return { found: null, detail: 'Sem intensidades da TAC.' };
+  const bct = [...inp.names.values()].find((n) => /tronco braquiocef/i.test(n));
+  const cca = [...img].filter(([k]) => k.startsWith('cca:')).flatMap(([, v]) => v.vox);
+  if (cca.length > 30) {
+    let m = 0;
+    for (const i of cca) m += hu[i];
+    if (m / cca.length < 130) return { found: null, detail: 'TAC sem contraste nas carótidas: não é possível procurar a subclávia aberrante.' };
+  }
+  const zTop = zCr - 25, zBot = sn ? sn[2] - 30 : zCr - 110;
+  const lum = trachea.filter((l) => l.z <= zTop && l.z >= zBot);
+  if (lum.length < 3) return { found: null, detail: 'A TAC não cobre a entrada torácica (abaixo da cricoide) com traqueia visível.' };
+  const [nx, ny] = G.g.dims, sp = G.g.spacing, o = G.g.origin, mid = inp.midX;
+  const hits: { z: number; c: Vec3; area: number }[] = [];
+  for (const l of lum) {
+    const y0 = l.yMax + 2, y1 = pvLine(l.z) - 1;
+    if (y1 - y0 < 4) continue;
+    let n = 0, sx = 0, sy = 0;
+    for (let j = Math.max(0, Math.round((y0 - o[1]) / sp[1])); j <= Math.min(ny - 1, Math.round((y1 - o[1]) / sp[1])); j++)
+      for (let i = Math.max(0, Math.round((mid - 20 - o[0]) / sp[0])); i <= Math.min(nx - 1, Math.round((mid + 20 - o[0]) / sp[0])); i++) {
+        const v = hu[i + nx * (j + ny * l.k)];
+        if (v >= 150 && v <= 700) {
+          n++;
+          sx += o[0] + i * sp[0];
+          sy += o[1] + j * sp[1];
+        }
+      }
+    const area = n * sp[0] * sp[1];
+    if (area >= 15 && Math.abs(sx / n - mid) < 14) hits.push({ z: l.z, c: [sx / n, sy / n, l.z], area });
+  }
+  hits.sort((a, b) => a.z - b.z);
+  let best: typeof hits = [], cur: typeof hits = [];
+  for (const h of hits) {
+    if (cur.length && h.z - cur[cur.length - 1].z > 2 * sp[2] + 0.5) cur = [];
+    cur.push(h);
+    if (cur.length > best.length) best = [...cur];
+  }
+  const ext = best.length ? best[best.length - 1].z - best[0].z + sp[2] : 0;
+  const zr = `${(zTop - zBot).toFixed(0)} mm analisados abaixo da cricoide`;
+  if (ext >= 6) {
+    const c = best[Math.floor(best.length / 2)].c;
+    return { found: true, detail: `Vaso com contraste retroesofágico na linha média em ${ext.toFixed(0)} mm de altura (${zr})${bct ? '; atenção: há um «tronco braquiocefálico» segmentado — confirmar' : ''}.`, pos: c };
+  }
+  return { found: false, detail: `Sem vaso retroesofágico com contraste (${zr})${bct ? '; tronco braquiocefálico presente' : ''}.` };
+}
+
+/**
+ * Marcos sem segmentação por IA, só com o osso (etiqueta BONE) e o ar:
+ *  - mento: fim inferior da primeira coluna de osso anterior na linha média (de cima para baixo);
+ *  - hioide: segmento curto seguinte de osso anterior na linha média, até 6 cm abaixo do mento;
+ *  - gónios: componente 3D do osso ligado ao mento (janela em z), ponto mais posterior e inferior de cada lado;
+ *  - cricoide: anel de osso (calcificação) à volta do lúmen 2,5–5,5 cm abaixo do hioide; senão estimada a 4 cm.
+ * Só preenche os marcos que as estruturas segmentadas não deram.
+ */
+function boneLandmarks(inp: ModelInput, G: Grid, L: Map<LandmarkKey, { p: Vec3; how: string }>, trachea: Lumen2D[]) {
+  const lab = inp.labels, [nx, ny, nz] = G.g.dims, sp = G.g.spacing, o = G.g.origin, mid = inp.midX, sl = nx * ny;
+  const iMid = Math.round((mid - o[0]) / sp[0]);
+  if (iMid < 0 || iMid >= nx) return;
+  const hw = Math.max(1, Math.round(5 / sp[0]));
+  // por corte: osso anterior na linha média
+  const ant: ({ y: number; pts: Vec3[] } | null)[] = new Array(nz).fill(null);
+  for (let k = 0; k < nz; k++) {
+    let a = -1, b = -1;
+    for (let j = 0; j < ny; j++) if (lab[iMid + nx * (j + ny * k)] !== LABEL_NONE) {
+      if (a < 0) a = j;
+      b = j;
+    }
+    if (a < 0 || b - a < 20 / sp[1]) continue;
+    const jMax = Math.round(a + 0.4 * (b - a));
+    const pts: Vec3[] = [];
+    for (let j = a; j <= jMax; j++)
+      for (let di = -hw; di <= hw; di++) {
+        const i = iMid + di;
+        if (i < 0 || i >= nx) continue;
+        if (lab[i + nx * (j + ny * k)] === LABEL_BONE) pts.push([o[0] + i * sp[0], o[1] + j * sp[1], o[2] + k * sp[2]]);
+      }
+    if (pts.length) ant[k] = { y: Math.min(...pts.map((p) => p[1])), pts };
+  }
+  // segmentos contíguos (de cima para baixo), tolerando 2 mm de falha
+  const runs: { top: number; bot: number }[] = [];
+  const gap = Math.max(1, Math.round(2 / sp[2]));
+  for (let k = nz - 1; k >= 0; k--) {
+    if (!ant[k]) continue;
+    const r = runs[runs.length - 1];
+    if (r && r.bot - k <= gap + 1) r.bot = k;
+    else runs.push({ top: k, bot: k });
+  }
+  const lenMm = (r: { top: number; bot: number }) => (r.top - r.bot + 1) * sp[2];
+  const mean = (ps: Vec3[]) => mul(ps.reduce((a, p) => add(a, p), [0, 0, 0] as Vec3), 1 / ps.length);
+  // mandíbula: o par mais baixo «segmento longo (≥ 12 mm) seguido de um curto (hioide, 2–22 mm) 0,6–6 cm abaixo»;
+  // sem par, o segmento longo mais baixo acima da traqueia que não toca no fundo do exame
+  const isShort = (r: { top: number; bot: number }) => lenMm(r) >= 2 && lenMm(r) <= 22;
+  let pairI = -1;
+  for (let i = 0; i + 1 < runs.length; i++) {
+    const g = (runs[i].bot - runs[i + 1].top) * sp[2];
+    if (lenMm(runs[i]) >= 12 && isShort(runs[i + 1]) && g >= 6 && g <= 60) pairI = i;
+  }
+  const trTop = trachea.length ? Math.max(...trachea.map((l) => l.k)) : -1;
+  const mandRun = pairI >= 0 ? runs[pairI] : [...runs].reverse().find((r) => lenMm(r) >= 12 && r.bot > 0 && r.bot > trTop);
+  let me = L.get('Me')?.p;
+  if (mandRun && !me) {
+    const zB = o[2] + mandRun.bot * sp[2];
+    const low: Vec3[] = [];
+    for (let k = mandRun.bot; k <= mandRun.bot + Math.round(2 / sp[2]) && k < nz; k++) low.push(...(ant[k]?.pts ?? []));
+    const yMin = Math.min(...low.map((p) => p[1]));
+    const front = low.filter((p) => p[1] < yMin + 8 && p[2] < zB + 2.5);
+    me = mean(front.length ? front : low);
+    L.set('Me', { p: me, how: 'osso na TAC (sem IA)' });
+  }
+  if (me && !L.has('Hy')) {
+    const kMe = G.k(me[2]);
+    const hy = pairI >= 0 && L.get('Me')?.how.includes('sem IA') ? runs[pairI + 1] : runs.find((r) => r.top < kMe - Math.round(6 / sp[2]) && (kMe - r.top) * sp[2] < 60 && isShort(r));
+    if (hy) {
+      const pts: Vec3[] = [];
+      for (let k = hy.bot; k <= hy.top; k++) pts.push(...(ant[k]?.pts ?? []));
+      L.set('Hy', { p: mean(pts), how: 'osso na TAC (sem IA)' });
+    }
+  }
+  if (me && (!L.has('GoR') || !L.has('GoL'))) {
+    // componente 3D do osso ligado ao mento, numa janela em z que exclui a maxila e a base do crânio
+    const kLo = Math.max(0, G.k(me[2] - 4)), kHi = Math.min(nz - 1, G.k(me[2] + 30));
+    let seed = G.idx(me);
+    if (seed >= 0 && lab[seed] !== LABEL_BONE) {
+      const near = ant[G.k(me[2])]?.pts ?? ant[mandRun?.bot ?? 0]?.pts ?? [];
+      seed = near.length ? G.idx(near[0]) : -1;
+    }
+    if (seed >= 0 && lab[seed] === LABEL_BONE) {
+      const vis = new Set<number>([seed]);
+      const stack = [seed];
+      const pts: Vec3[] = [];
+      while (stack.length && vis.size < 3_000_000) {
+        const id = stack.pop()!;
+        const k = Math.floor(id / sl), j = Math.floor(id / nx) % ny, i = id % nx;
+        pts.push([o[0] + i * sp[0], o[1] + j * sp[1], o[2] + k * sp[2]]);
+        const nb = [i > 0 ? id - 1 : -1, i < nx - 1 ? id + 1 : -1, j > 0 ? id - nx : -1, j < ny - 1 ? id + nx : -1, k > kLo ? id - sl : -1, k < kHi ? id + sl : -1];
+        for (const n of nb) if (n >= 0 && !vis.has(n) && lab[n] === LABEL_BONE) {
+          vis.add(n);
+          stack.push(n);
+        }
+      }
+      for (const [key, s] of [['GoR', -1], ['GoL', 1]] as const) {
+        if (L.has(key)) continue;
+        const lat = pts.filter((p) => (p[0] - mid) * s > 25);
+        if (lat.length < 20) continue;
+        let best = -Infinity;
+        for (const p of lat) best = Math.max(best, p[1] - p[2]);
+        const top = lat.filter((p) => p[1] - p[2] > best - 3);
+        L.set(key, { p: mean(top), how: 'osso na TAC (sem IA)' });
+      }
+    }
+  }
+  const hyP = L.get('Hy')?.p;
+  if (hyP && !L.has('Cr') && trachea.length) {
+    let best: { z: number; y: number; n: number } | null = null;
+    for (const l of trachea) {
+      if (l.z > hyP[2] - 25 || l.z < hyP[2] - 55) continue;
+      let n = 0;
+      const i0 = Math.round((l.xMin - 10 - o[0]) / sp[0]), i1 = Math.round((l.xMax + 10 - o[0]) / sp[0]);
+      const j0 = Math.round((l.yMin - 10 - o[1]) / sp[1]), j1 = Math.round((l.yMax + 10 - o[1]) / sp[1]);
+      for (let j = Math.max(0, j0); j <= Math.min(ny - 1, j1); j++)
+        for (let i = Math.max(0, i0); i <= Math.min(nx - 1, i1); i++) if (lab[i + nx * (j + ny * l.k)] === LABEL_BONE) n++;
+      if (n * sp[0] * sp[1] >= 12 && (!best || l.z < best.z)) best = { z: l.z, y: l.yMin, n };
+    }
+    if (best) L.set('Cr', { p: [mid, best.y - 3, best.z], how: 'cricoide calcificada na TAC (sem IA)' });
+    else {
+      const z = hyP[2] - 40;
+      let b: Lumen2D | null = null;
+      for (const l of trachea) if (!b || Math.abs(l.z - z) < Math.abs(b.z - z)) b = l;
+      if (b && Math.abs(b.z - z) < 6) L.set('Cr', { p: [mid, b.yMin - 4, z], how: 'estimada (≈ 4 cm abaixo do hioide, à frente do lúmen)' });
+    }
+  }
 }
 
 // ---------------------------------------------------------------- malhas
@@ -780,6 +977,10 @@ export function buildNeckModel(inp: ModelInput): NeckModel {
     return curveAtZ(pv, z)?.[1] ?? (z < pv[0][2] ? pv[0][1] : pv[pv.length - 1][1]);
   };
 
+  // variantes: subclávia direita aberrante (lusória) → laríngeo inferior direito não recorrente
+  const lus = detectLusoria(inp, G, img, trachea, pvLine, lm('Cr')[2], lms.find((l) => l.key === 'SN')!.pos);
+  const nonRec = inp.nonRecurrentRight === true || ((inp.nonRecurrentRight ?? 'auto') === 'auto' && lus.found === true);
+
   // 4) estruturas
   const structures: ModelStructure[] = [];
   const relSigma = new Map<string, number>();
@@ -889,6 +1090,23 @@ export function buildNeckModel(inp: ModelInput): NeckModel {
         break;
       }
       case 'rln': {
+        if (s < 0 && nonRec) {
+          // não recorrente: sai do vago ao nível da laringe e vai direto, quase horizontal, à entrada na laringe
+          const vg = structures.find((x) => x.id === 'vagus:R');
+          const zc = lm('Cr')[2];
+          const vs = vg?.pts ? [...vg.pts].sort((a, b) => a[2] - b[2]) : null;
+          const start = (vs && curveAtZ(vs, zc + 12)) ?? warp.apply([-30, 34, -28]);
+          let target = warp.apply([-11, 25, -44]);
+          let b: Lumen2D | null = null;
+          for (const l of trachea) if (!b || Math.abs(l.z - (zc - 4)) < Math.abs(b.z - (zc - 4))) b = l;
+          if (b && Math.abs(b.z - (zc - 4)) < 5) target = [b.cx - ((b.xMax - b.xMin) / 2 + 3), b.cy + 0.3 * (b.yMax - b.yMin) + 2, zc - 3];
+          pts = resample([start, add(lerp(start, target, 0.5), [0, 0, -6]), target], 3);
+          base.name = 'Nervo laríngeo inferior dta. NÃO recorrente';
+          base.note = `Variante: ${inp.nonRecurrentRight === true ? 'assumida pelo utilizador' : 'subclávia direita aberrante detetada'}. Sai do vago ao nível da laringe e cruza horizontalmente (ou em ansa descendente) até à cricotiroideia; não há nervo no sulco traqueoesofágico inferior.`;
+          base.source = vg?.source === 'relação' || b ? 'relação' : 'atlas';
+          relSigma.set(def.id, 7);
+          break;
+        }
         if (!trachea.length) break;
         const zc = lm('Cr')[2];
         const lum = trachea.filter((l) => l.z <= zc - 2 && l.z >= zc - 70).sort((a, b) => b.z - a.z);
@@ -1159,10 +1377,38 @@ export function buildNeckModel(inp: ModelInput): NeckModel {
         }
         st.tumorMinMm = Number.isFinite(m) ? m : null;
       }
+  // variantes (relatório)
+  const variants: Variant[] = [];
+  variants.push({
+    id: 'lusoria', name: 'Artéria subclávia direita aberrante (lusória)',
+    status: inp.nonRecurrentRight === true ? 'forçada' : lus.found === true ? 'detetada' : lus.found === false ? 'não detetada' : 'indeterminada',
+    detail: inp.nonRecurrentRight === true ? `Assumida pelo utilizador. ${lus.detail}` : lus.detail,
+    implication: nonRec ? 'Laríngeo inferior direito NÃO recorrente: nasce do vago ao nível da laringe e cruza horizontalmente — risco na dissecção alta do lobo direito e no nível VI; o modelo já desenha este trajeto.' : 'Prevalência ≈ 0,5–1 %; quando presente, o laríngeo inferior direito não é recorrente.',
+    pos: lus.pos,
+  });
+  for (const s of [-1, 1] as const) {
+    const S = sideKey(s);
+    const sep = imageCurves.has(`eca:${S}`) || (confirmed.has(`ica:${S}`) && confirmed.get(`ica:${S}`) !== confirmed.get(`cca:${S}`));
+    const bz = imageCurves.has(`eca:${S}`) && confirmed.get(`eca:${S}`) !== confirmed.get(`cca:${S}`) ? zRange(imageCurves.get(`eca:${S}`)!)[0]
+      : sep ? zRange(imageCurves.get(`ica:${S}`) ?? eff(`ica:${S}`))[0]
+      : warp.apply(defsById.get(`cca:${S}`)!.tube!.pts.at(-1)!)[2];
+    const hy = lm('Hy')[2], tn = lm('TN')[2];
+    const rel = bz > hy + 5 ? 'alta' : bz < tn - 10 ? 'baixa' : 'habitual';
+    const d = bz - hy;
+    variants.push({
+      id: `bif:${S}`, name: `Bifurcação carotídea${SIDE_NAME(s)}`,
+      status: sep ? 'medida' : 'estimada',
+      detail: `${rel === 'alta' ? 'Alta' : rel === 'baixa' ? 'Baixa' : 'Habitual'}: ${Math.abs(d).toFixed(0)} mm ${d >= 0 ? 'acima' : 'abaixo'} do hioide${sep ? '' : ' (estimada pelo atlas: segmente a carótida interna/externa para a medir)'}.`,
+      implication: rel === 'alta' ? 'Hipoglosso e laríngeo superior mais altos; bolbo carotídeo junto ao ângulo da mandíbula (nível IIA).' : rel === 'baixa' ? 'Bolbo carotídeo no campo do nível III e da tiroidectomia; artéria tiroideia superior pode nascer da carótida comum.' : undefined,
+      pos: at(`cca:${S}`, bz) ?? undefined,
+    });
+  }
+  variants.push({ id: 'linguofacial', name: 'Tronco linguofacial / origem da artéria tiroideia superior', status: 'indeterminada', detail: 'Não resolúvel com a segmentação atual (ramos < 3 mm). Tronco linguofacial em ≈ 20 %; artéria tiroideia superior a nascer da carótida comum em ≈ 15–20 %. Confirmar na angio-TAC.' });
+
   const missingKey = lms.filter((l) => !l.pos && ['Me', 'GoR', 'GoL', 'Hy', 'Cr'].includes(l.key)).map((l) => l.name);
   if (missingKey.length) warnings.push(`Marcos principais em falta (estimados pelo atlas): ${missingKey.join('; ')}.`);
   if (!imageAnchors.length) warnings.push('Sem estruturas segmentadas a ancorar o modelo: só marcos ósseos/pele — incerteza maior. Corra a IA (vasos, músculos, glândulas) para o melhorar.');
-  return { landmarks: lms, structures, anchors: used.length + pairsS.length, imageAnchors: [...new Set(imageAnchors)], looMeanMm: looMean, looMaxMm: looMax, warp, warnings };
+  return { landmarks: lms, structures, anchors: used.length + pairsS.length, imageAnchors: [...new Set(imageAnchors)], looMeanMm: looMean, looMaxMm: looMax, warp, warnings, variants };
 }
 
 /** Voxels de uma estrutura do modelo (tubo: esferas ao longo da linha; malha: preenchimento por colunas). */

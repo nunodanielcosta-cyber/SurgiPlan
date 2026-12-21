@@ -15,6 +15,8 @@ import { meshLabel } from '../core/meshing';
 import { simulateThyroidectomy, simulateTracheostomy, type CentralNeck, type ThyroidExtent, type TracheostomyLevel } from '../core/neckProcedures';
 import { idsMatching, voxelsOf, type RegionInput } from '../core/hnCommon';
 import type { Diff } from '../core/edits';
+import { buildNeckModel, type LandmarkKey, type NeckModel } from '../core/neckAtlas';
+import { fascialSpaces, modelNeckLevels, removedMask, structuresAtRisk } from '../core/neckModelPlus';
 import type { Vec3, Volume } from '../core/volume';
 
 export interface AnalysisContext {
@@ -85,6 +87,25 @@ export const ANALYSIS_TASKS = {
     const structures = [...idsMatching(c.names, /jugular|ecm|esternocleido|submandibular/i)].map((id) => ({ name: c.names.get(id)!, voxels: voxelsOf(c.structs, new Set([id])) }));
     return neckPlannedVsActual({ grid: c.vol, pre: c.vol.data, post: c.post, levels: lv, planned, structures });
   },
+
+  /** modelo anatómico do pescoço (sem a função de deformação, que não é clonável) */
+  neckModel: (c: AnalysisContext, a: { manual: Partial<Record<LandmarkKey, Vec3>>; tumorDisplaces: boolean; nonRecurrentRight: boolean | 'auto' }): NeckModel => {
+    const m = buildNeckModel({ vol: c.vol, labels: c.labels, structs: c.structs, names: c.names, midX: c.midX, hu: c.vol.data, ...a });
+    delete m.warp;
+    return m;
+  },
+
+  modelLevels: (c: AnalysisContext, a: { model: Pick<NeckModel, 'structures'> }) => {
+    if (!c.depth) throw new Error('Falta a segmentação dos tecidos.');
+    const { levels, fromModel } = modelNeckLevels(a.model, c.vol, c.labels, c.structs, c.depth, c.names, c.midX);
+    const ml = (c.vol.spacing[0] * c.vol.spacing[1] * c.vol.spacing[2]) / 1000;
+    const out = [...levels].map(([key, vox]) => ({ key, vox, ml: vox.length * ml, mesh: voxMesh(c.vol, vox, 2) }));
+    return { levels: out, fromModel };
+  },
+
+  modelSpaces: (c: AnalysisContext, a: { model: Pick<NeckModel, 'structures' | 'landmarks'> }) => fascialSpaces(a.model, c.vol, c.labels, c.structs, c.names, c.midX),
+
+  modelRisk: (c: AnalysisContext, a: { model: Pick<NeckModel, 'structures'>; diffs: Diff[]; marginMm: number }) => structuresAtRisk(a.model, c.vol, removedMask(c.labels.length, a.diffs), a.marginMm),
 
   fibulaImplants: (c: AnalysisContext, a: { joints: Vec3[]; radiusMm: number }) => {
     const ids = c.structs ? idsMatching(c.names, /mand[ií]bula|maxila/i) : new Set<number>();

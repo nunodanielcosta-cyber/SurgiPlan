@@ -3,6 +3,7 @@
 const { chromium } = require('playwright');
 const path = require('path');
 const out = process.argv[2];
+const window_timings = (t) => t.filter(([k]) => /neckModel|model/.test(k));
 const check = (ok, msg) => { if (!ok) throw new Error('falhou: ' + msg); console.log('ok:', msg); };
 (async () => {
   const browser = await chromium.launch({ args: ['--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader'] });
@@ -49,6 +50,77 @@ const check = (ok, msg) => { if (!ok) throw new Error('falhou: ' + msg); console
   console.log('estruturas do modelo:', after.length, after.slice(0, 6).join(' | '));
   check(after.length > 8 && (await page.evaluate(() => window.surgiplan.state.structDefs.length)) > before, 'estruturas criadas');
   await page.screenshot({ path: path.join(out, 'model-panel.png') });
+  // variantes
+  await page.click('#md-var-box summary');
+  const vt = (await page.textContent('#md-variants')).replace(/\s+/g, ' ');
+  console.log('variantes |', vt.slice(0, 300));
+  check(/subclávia direita aberrante/.test(vt) && /Bifurcação/.test(vt), 'variantes listadas');
+  await page.selectOption('#md-nonrec', 'sim'); await idle();
+  const nr = await page.evaluate(() => window.surgiplan.modelTool.model.structures.find((s) => s.id === 'rln:R').name);
+  check(/NÃO recorrente/.test(nr), 'recorrente direito não recorrente forçado');
+  await page.selectOption('#md-nonrec', 'auto'); await idle();
+  // estruturas em risco: tiroidectomia total simulada
+  await page.click('#md-risk-box summary');
+  await page.click('#md-risk'); await idle();
+  check(/Ainda não há/.test(await page.textContent('#md-risk-out')), 'sem plano: aviso');
+  await page.evaluate(async () => {
+    document.getElementById('tx-extent').value = 'total';
+    await window.surgiplan.proceduresTool.thyroidectomy();
+  });
+  await idle();
+  if (!(await page.isVisible('#md-risk'))) await page.click('.rail-btn[data-tab="modelo"]');
+  await page.click('#md-risk'); await idle();
+  const risk = await page.evaluate(() => window.surgiplan.modelTool.risk.filter((r) => r.status !== 'afastada').map((r) => `${r.name}:${r.status}:${Math.round(r.pInField * 100)}`));
+  console.log('risco |', risk.slice(0, 12).join(' | '));
+  check(risk.some((r) => /recorrente/.test(r)) && risk.some((r) => /Paratiroide/.test(r)), 'recorrente e paratiroides em risco na tiroidectomia');
+  // níveis e espaços
+  await page.click('#md-lv-box summary');
+  await page.click('#md-levels'); await idle();
+  const lv = await page.evaluate(() => window.surgiplan.modelTool.levels.map((l) => l.key));
+  console.log('níveis |', lv.join(' '));
+  check(lv.includes('IIA dta.') && lv.includes('VI'), 'níveis do modelo');
+  await page.click('#md-sp-box summary');
+  await page.click('#md-spaces'); await idle();
+  const sp = await page.evaluate(() => window.surgiplan.modelTool.spaces.map((s) => `${s.id}:${s.volumeMl.toFixed(0)}:${(s.tumorFrac * 100).toFixed(0)}`));
+  console.log('espaços |', sp.join(' '));
+  check(sp.length === 7, 'espaços fasciais');
+  await page.evaluate(() => { const c = document.getElementById('md-only'); c.checked = true; c.dispatchEvent(new Event('change')); });
+  await page.click('#view-buttons button[data-view="anterior"]');
+  await page.waitForTimeout(800);
+  await page.screenshot({ path: path.join(out, 'model-levels-spaces.png') });
+  await page.click('#md-spaces-clear');
+  await page.click('#md-levels-clear');
+  // registo de exatidão: cursor 4 mm ao lado do vago
+  await page.click('#md-acc-box summary');
+  await page.evaluate(() => {
+    const m = window.surgiplan.modelTool.model, v = m.structures.find((s) => s.id === 'vagus:R');
+    const p = v.pts[Math.floor(v.pts.length / 2)];
+    const vol = window.surgiplan.state.volume, w = [p[0] - 4, p[1], p[2]];
+    window.surgiplan.state.cursor = [0, 1, 2].map((a) => Math.round((w[a] - vol.origin[a]) / vol.spacing[a]));
+    document.getElementById('md-acc-struct').value = 'vagus:R';
+  });
+  await page.click('#md-acc-mark');
+  const acc = (await page.textContent('#md-acc-out')).replace(/\s+/g, ' ');
+  console.log('exatidão |', acc.slice(0, 200));
+  check(/Nervo vago/.test(acc), 'registo de exatidão');
+  // modo de estudo
+  await page.click('#md-study-box summary');
+  await page.click('#md-study-next');
+  const q = await page.textContent('#md-study-out');
+  check(/Onde está/.test(q), 'pergunta de estudo');
+  await page.click('#md-study-answer');
+  check(/Pontuação: [01]\/1/.test(await page.textContent('#md-study-out')), 'resposta corrigida');
+  // exportação glb
+  const [dl] = await Promise.all([page.waitForEvent('download'), page.click('#md-glb')]);
+  const f = path.join(out, 'modelo.glb');
+  await dl.saveAs(f);
+  const buf = require('fs').readFileSync(f);
+  check(buf.slice(0, 4).toString() === 'glTF' && buf.length > 100000, `glb exportado (${(buf.length / 1e6).toFixed(1)} MB)`);
+  // relatório com a secção do modelo
+  const rep = await page.evaluate(() => window.surgiplan.modelTool.reportHtml());
+  check(/Estruturas em risco no plano/.test(rep) && /Variantes/.test(rep), 'secção do relatório');
+  console.log('tempos', JSON.stringify([...window_timings(await page.evaluate(() => [...window.surgiplan.analysis.timings]))]));
   console.log('errors', errors);
+  check(!errors.length, 'sem erros na consola');
   await browser.close();
 })().catch((e) => { console.error(e); process.exit(1); });

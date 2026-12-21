@@ -16,6 +16,8 @@ export interface HospitalDeps {
   /** texto do registo do plano (HTML), na ordem cronológica */
   planLog: () => string[];
   structVolume: (id: number) => number;
+  /** secções extra do relatório [título, HTML], vazias omitidas */
+  extraSections?: () => [string, string][];
   toast: (m: string, ok?: boolean) => void;
   busy: (on: boolean, msg?: string) => void;
   addStructure?: (name: string, voxels: Iterable<number>, o?: { color?: string; source?: string }) => Promise<number | null>;
@@ -263,6 +265,7 @@ export class HospitalTool {
       ['Tumor e oncologia', html('on-report')],
       ['Reconstrução', html('rc-report') + html('rc-reach-info')],
       ['Via aérea', html('aw-report')],
+      ...(this.d.extraSections?.() ?? []),
     ];
     const doc = `<!doctype html><html lang="pt"><head><meta charset="utf-8"><title>Plano cirúrgico${st?.patientName ? ' – ' + esc(st.patientName.replace(/\^/g, ' ')) : ''}</title>
 <style>

@@ -94,7 +94,9 @@ describe('modelo anatómico do pescoço no fantoma', () => {
     expect(m3.structures.find((s) => s.id === 'vagus:R')!.displaced).toBe(false);
   });
   it('sem estruturas: pede marcos; com marcos à mão constrói', () => {
-    expect(() => buildNeckModel({ ...inp, structs: null, names: new Map() })).toThrow(/marco/);
+    // sem IA, os marcos vêm do osso; sem osso (etiquetas sem BONE) pede marcos
+    const noBone = seg.labels.map((l) => (l === 4 ? 3 : l));
+    expect(() => buildNeckModel({ ...inp, labels: noBone, structs: null, names: new Map() })).toThrow(/marco/);
     const m4 = buildNeckModel({ ...inp, structs: null, names: new Map(), manual: { Me: [0, -80, -57], GoR: [-46, -22, -49], GoL: [46, -22, -49], Hy: [0, -42, -78], Cr: [0, -38, -123] } });
     expect(m4.landmarks.filter((l) => l.source === 'manual').length).toBe(5);
     // a coluna e a pele passam a ser encontradas a partir dos níveis marcados

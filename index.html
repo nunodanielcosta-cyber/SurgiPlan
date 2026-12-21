@@ -738,10 +738,40 @@
           <label class="chk"><input type="checkbox" id="md-halo" checked /> mostrar a incerteza (auréola)</label>
           <label class="chk" title="Esconde o exame e mostra só o modelo (incluindo as estruturas da imagem)"><input type="checkbox" id="md-only" /> só o modelo</label>
           <label>Tumor <select id="md-tumor"><option value="desloca">desloca as estruturas para a sua superfície</option><option value="assinala">só assinala (pode estar invadida)</option></select></label>
+          <label title="Laríngeo inferior direito não recorrente (com artéria subclávia direita aberrante)">Recorrente direito <select id="md-nonrec"><option value="auto">automático (segue a deteção da subclávia aberrante)</option><option value="sim">não recorrente (forçar)</option><option value="nao">recorrente (forçar)</option></select></label>
           <div id="md-summary"></div>
+          <details class="ai" id="md-var-box"><summary>Variantes anatómicas</summary><div id="md-variants" class="small muted">Gere o modelo.</div></details>
           <details class="ai" id="md-lm-box"><summary>Marcos anatómicos</summary><div id="md-lm"></div></details>
           <div id="md-table"></div>
           <div class="row"><button class="btn" id="md-to-struct" title="Cria estruturas do plano com os nervos/vasos/paratiroides críticos inferidos visíveis: entram nos alertas e na exportação DICOM">Converter as críticas em estruturas do plano</button></div>
+          <details class="ai" id="md-risk-box"><summary>Estruturas em risco no plano</summary>
+            <p class="small muted">Cruza as ressecções e esvaziamentos simulados (histórico ativo) com o modelo: o que fica dentro do campo ou a menos da margem, com a probabilidade de a estrutura real lá estar, dada a incerteza.</p>
+            <div class="row"><label>Margem (mm) <input type="number" id="md-risk-margin" value="5" min="0" max="30" step="1" style="width:5em" /></label><button class="btn" id="md-risk">Calcular</button></div>
+            <div id="md-risk-out"></div>
+          </details>
+          <details class="ai" id="md-lv-box"><summary>Níveis ganglionares I–VII em 3D</summary>
+            <p class="small muted">Mapa de níveis com os limites do doente; o que a IA não segmentou (hioide, cricoide, ECM, submandibulares, carótidas, jugulares) vem do modelo.</p>
+            <div class="row"><button class="btn" id="md-levels">Mostrar níveis</button><button class="btn" id="md-levels-struct">Converter em estruturas</button><button class="btn" id="md-levels-clear">Esconder</button></div>
+            <div id="md-levels-out"></div>
+          </details>
+          <details class="ai" id="md-sp-box"><summary>Espaços fasciais</summary>
+            <p class="small muted">Carotídeo, visceral, retrofaríngeo, pré-vertebral e parafaríngeo (aproximação geométrica a partir do modelo) e a fração do tumor em cada um.</p>
+            <div class="row"><button class="btn" id="md-spaces">Mostrar espaços</button><button class="btn" id="md-spaces-clear">Esconder</button></div>
+            <div id="md-spaces-out"></div>
+          </details>
+          <details class="ai" id="md-acc-box"><summary>Registo de exatidão</summary>
+            <p class="small muted">Depois da cirurgia (ou numa TAC/RM onde a estrutura se vê): escolha a estrutura, ponha o cursor 2D onde ela realmente estava e registe. Fica guardado só neste aparelho, sem dados do doente.</p>
+            <div class="row"><select id="md-acc-struct" style="max-width:16em"></select><button class="btn" id="md-acc-mark">Registar posição real (cursor)</button></div>
+            <label class="chk"><input type="checkbox" id="md-acc-cal" /> aplicar a calibração local à incerteza (estruturas com ≥ 3 registos)</label>
+            <div id="md-acc-out"></div>
+            <div class="row"><button class="btn sm" id="md-acc-csv">Exportar CSV</button><button class="btn sm" id="md-acc-clear">Apagar registos</button></div>
+          </details>
+          <details class="ai" id="md-study-box"><summary>Modo de estudo</summary>
+            <p class="small muted">Pergunta onde está uma estrutura: clique na posição nas vistas 2D e responda; o modelo corrige e mostra a verdadeira.</p>
+            <div class="row"><button class="btn" id="md-study-next">Nova pergunta</button><button class="btn" id="md-study-answer">Responder (cursor)</button></div>
+            <div id="md-study-out"></div>
+          </details>
+          <div class="row"><button class="btn" id="md-glb" title="Exporta o modelo visível (com cores) em glTF binário (.glb), para visualizadores 3D, RA ou impressão a cores">Exportar 3D (.glb)</button><label class="chk"><input type="checkbox" id="md-glb-bone" checked /> com o osso</label></div>
         </section>
 
         <section class="card" data-tab="cirurgia">
