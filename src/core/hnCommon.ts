@@ -229,36 +229,50 @@ export function lumenNear(g: Grid, labels: Uint8Array, k: number, x: number, y: 
 export function trackTrachea(inp: Pick<RegionInput, 'vol' | 'labels' | 'midX'>, zTop: number): Lumen2D[] {
   const { vol, labels, midX } = inp;
   const [nx, ny, nz] = vol.dims, sp = vol.spacing, o = vol.origin, sl = nx * ny;
-  const out: Lumen2D[] = [];
-  // semente: corte inferior com ar perto da linha média (procura até 20 mm acima do fundo)
+  // semente: corte inferior com ar perto da linha média (procura até 20 mm acima do fundo); sem ele, procura até
+  // 60 mm e ±15 mm da linha média (pescoço rodado/fletido, linha média estimada desviada)
   let prev: Lumen2D | null = null;
-  for (let k = 0; k < Math.min(nz, Math.ceil(20 / sp[2])) && !prev; k++) {
+  const seedAt = (k: number, halfMm: number) => {
     let best: Lumen2D | null = null;
-    for (let j = 0; j < ny; j += 2) {
-      const y = o[1] + j * sp[1];
-      const i = Math.round((midX - o[0]) / sp[0]);
-      if (labels[k * sl + i + nx * j] !== LABEL_AIR) continue;
-      const l = lumenNear(vol, labels, k, midX, y, 3, 900);
-      if (l && l.areaMm2 >= 40 && (!best || l.areaMm2 > best.areaMm2)) best = l;
+    const r = Math.round(halfMm / sp[0]), ic = Math.round((midX - o[0]) / sp[0]);
+    for (let di = -r; di <= r; di += Math.max(1, Math.round(3 / sp[0])))
+      for (let j = 0; j < ny; j += 2) {
+        const i = ic + di;
+        if (i < 0 || i >= nx || labels[k * sl + i + nx * j] !== LABEL_AIR) continue;
+        const l = lumenNear(vol, labels, k, o[0] + i * sp[0], o[1] + j * sp[1], 3, 900);
+        if (l && l.areaMm2 >= 40 && Math.abs(l.cx - midX) <= Math.max(3, halfMm) + 5 && (!best || l.areaMm2 > best.areaMm2)) best = l;
+      }
+    return best;
+  };
+  const track = (seed: Lumen2D): Lumen2D[] => {
+    const out: Lumen2D[] = [seed];
+    let prev = seed;
+    for (let k = seed.k + 1; k < nz; k++) {
+      const z = o[2] + k * sp[2];
+      if (z > zTop) break;
+      const l = lumenNear(vol, labels, k, prev.cx, prev.cy, 8, 900);
+      if (!l || l.areaMm2 < 0.25 * prev.areaMm2 || Math.hypot(l.cx - prev.cx, l.cy - prev.cy) > 8) {
+        // falha de um corte: tenta o seguinte antes de desistir
+        const l2 = k + 1 < nz ? lumenNear(vol, labels, k + 1, prev.cx, prev.cy, 8, 900) : null;
+        if (!l2) break;
+        continue;
+      }
+      out.push(l);
+      prev = l;
     }
-    prev = best;
-  }
-  if (!prev) return out;
-  out.push(prev);
-  for (let k = prev.k + 1; k < nz; k++) {
-    const z = o[2] + k * sp[2];
-    if (z > zTop) break;
-    const l = lumenNear(vol, labels, k, prev.cx, prev.cy, 8, 900);
-    if (!l || l.areaMm2 < 0.25 * prev.areaMm2 || Math.hypot(l.cx - prev.cx, l.cy - prev.cy) > 8) {
-      // falha de um corte: tenta o seguinte antes de desistir
-      const l2 = k + 1 < nz ? lumenNear(vol, labels, k + 1, prev.cx, prev.cy, 8, 900) : null;
-      if (!l2) break;
-      continue;
+    return out;
+  };
+  for (let k = 0; k < Math.min(nz, Math.ceil(20 / sp[2])) && !prev; k++) prev = seedAt(k, 0);
+  let best: Lumen2D[] = prev ? track(prev) : [];
+  // trajeto curto (carina, brônquio, pulmão): tenta sementes mais acima e fica com o que sobe mais
+  if (best.length * sp[2] < 40)
+    for (let k = 0; k < Math.min(nz, Math.ceil(100 / sp[2])); k += Math.max(1, Math.round(5 / sp[2]))) {
+      const sd = seedAt(k, 15);
+      if (!sd) continue;
+      const t = track(sd);
+      if (t[t.length - 1].z > (best.at(-1)?.z ?? -Infinity)) best = t;
     }
-    out.push(l);
-    prev = l;
-  }
-  return out;
+  return best;
 }
 
 /** Mediana. */

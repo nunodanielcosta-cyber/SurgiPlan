@@ -78,7 +78,13 @@ export function fitWarp(src: Vec3[], dst: Vec3[], lambda = 0): Warp {
     }
     B[i] = [...dst[i]];
   }
-  const X = solve(A, B);
+  let X: number[][];
+  try {
+    X = solve(A, B);
+  } catch {
+    // marcos canónicos coplanares (ex.: só a linha média): sem parte afim determinada → translação
+    return fitWarp(src.slice(0, 4), dst.slice(0, 4).map((d, i) => add(src[i], sub(d, src[i]))), 0);
+  }
   const w = X.slice(0, n), a = X.slice(n);
   return {
     kind: 'tps',
@@ -116,11 +122,11 @@ export const LANDMARKS: { key: LandmarkKey; name: string; canon: Vec3; manual: b
   { key: 'TrCr', name: 'Traqueia sob a cricoide', canon: [0, 14, -44], manual: false },
   { key: 'TrLow', name: 'Traqueia 5 cm abaixo da cricoide', canon: [0, 22, -90], manual: false },
   { key: 'SkAntHy', name: 'Pele anterior ao nível do hioide', canon: [0, -16, 0], manual: false },
-  { key: 'SkLatHyR', name: 'Pele lateral dta. ao nível do hioide', canon: [-60, 42, 0], manual: false },
-  { key: 'SkLatHyL', name: 'Pele lateral esq. ao nível do hioide', canon: [60, 42, 0], manual: false },
+  { key: 'SkLatHyR', name: 'Pele lateral dta. ao nível do hioide (terço anterior)', canon: [-58, 25, 0], manual: false },
+  { key: 'SkLatHyL', name: 'Pele lateral esq. ao nível do hioide (terço anterior)', canon: [58, 25, 0], manual: false },
   { key: 'SkAntCr', name: 'Pele anterior ao nível da cricoide', canon: [0, -8, -40], manual: false },
-  { key: 'SkLatCrR', name: 'Pele lateral dta. ao nível da cricoide', canon: [-56, 42, -40], manual: false },
-  { key: 'SkLatCrL', name: 'Pele lateral esq. ao nível da cricoide', canon: [56, 42, -40], manual: false },
+  { key: 'SkLatCrR', name: 'Pele lateral dta. ao nível da cricoide', canon: [-54, 26, -40], manual: false },
+  { key: 'SkLatCrL', name: 'Pele lateral esq. ao nível da cricoide', canon: [54, 26, -40], manual: false },
 ];
 
 // ---------------------------------------------------------------- atlas canónico
@@ -237,6 +243,9 @@ export interface ModelInput {
   /** recorrente direito não recorrente: 'auto' (segue a deteção da subclávia aberrante), true ou false */
   nonRecurrentRight?: boolean | 'auto';
 }
+
+/** Fator de calibração da incerteza do atlas pelo erro LOO dos marcos (medido em 2 TAC reais sem IA). */
+export const CALIB_LOO_K = 0.45;
 
 export interface Variant {
   id: string;
@@ -510,31 +519,37 @@ function detectLandmarks(inp: ModelInput, G: Grid, img: Map<string, ImageStruct>
       yP = j;
     }
     if (yA < 0) return null;
-    const jm = Math.round((yA + yP) / 2);
-    let xR = -1, xL = -1;
-    for (let i = 0; i < nx; i++) if (lab[i + nx * (jm + ny * k)] !== LABEL_NONE) {
-      if (xR < 0) xR = i;
-      xL = i;
-    }
-    return { yAnt: o[1] + yA * sp[1], yPost: o[1] + yP * sp[1], yMid: o[1] + jm * sp[1], xR: o[0] + xR * sp[0], xL: o[0] + xL * sp[0] };
+    // largura no terço anterior (os ombros ficam atrás e ao lado), contígua a partir da linha média
+    const jm = Math.round(yA + 0.35 * (yP - yA));
+    let xR = iMid, xL = iMid;
+    while (xR > 0 && lab[xR - 1 + nx * (jm + ny * k)] !== LABEL_NONE) xR--;
+    while (xL < nx - 1 && lab[xL + 1 + nx * (jm + ny * k)] !== LABEL_NONE) xL++;
+    // metade da largura > 8 cm: ombros/braços na mesma fatia → sem marco lateral
+    const okR = (iMid - xR) * sp[0] <= 80, okL = (xL - iMid) * sp[0] <= 80;
+    return { yAnt: o[1] + yA * sp[1], yPost: o[1] + yP * sp[1], yMid: o[1] + jm * sp[1], xR: okR ? o[0] + xR * sp[0] : NaN, xL: okL ? o[0] + xL * sp[0] : NaN };
   };
   /** face anterior dos corpos vertebrais à cota z (procura ±4 mm) */
   const vertebra = (z: number): Vec3 | null => {
-    const e = bodyExtent(z);
-    if (!e) return null;
-    const yThr = e.yAnt + 0.35 * (e.yPost - e.yAnt);
-    let best = Infinity;
+    const ys: number[] = [];
     for (let dz = -4; dz <= 4; dz += sp[2]) {
       const k = G.k(z + dz);
       if (k < 0 || k >= G.nz) continue;
-      for (let di = -Math.round(4 / sp[0]); di <= Math.round(4 / sp[0]); di++)
-        for (let j = Math.max(0, Math.ceil((yThr - o[1]) / sp[1])); j < ny; j++)
-          if (lab[iMid + di + nx * (j + ny * k)] === LABEL_BONE) {
-            best = Math.min(best, o[1] + j * sp[1]);
-            break;
-          }
+      for (let di = -Math.round(4 / sp[0]); di <= Math.round(4 / sp[0]); di++) {
+        const i = iMid + di;
+        let a = -1, b = -1;
+        for (let j = 0; j < ny; j++) if (lab[i + nx * (j + ny * k)] !== LABEL_NONE) {
+          if (a < 0) a = j;
+          b = j;
+        }
+        if (a < 0) continue;
+        const j = vertFrontJ(inp, G, i, k, a, b);
+        if (j >= 0) ys.push(o[1] + j * sp[1]);
+      }
     }
-    return Number.isFinite(best) ? [mid, best, z] : null;
+    if (!ys.length) return null;
+    // mediana das colunas (uma coluna isolada pode apanhar o hioide ou o arco do atlas); depois o 1.º quartil
+    ys.sort((p, q) => p - q);
+    return [mid, ys[Math.floor(ys.length * 0.25)], z];
   };
   const goZ = ['GoR', 'GoL'].map((k) => L.get(k as LandmarkKey)?.p[2]).filter((z): z is number => z !== undefined);
   const levels: [LandmarkKey, number | undefined][] = [
@@ -553,8 +568,8 @@ function detectLandmarks(inp: ModelInput, G: Grid, img: Map<string, ImageStruct>
     const e = bodyExtent(zl);
     if (!e) continue;
     L.set(`SkAnt${lvl}` as LandmarkKey, { p: [mid, e.yAnt, zl], how: 'pele na TAC' });
-    L.set(`SkLat${lvl}R` as LandmarkKey, { p: [e.xR, e.yMid, zl], how: 'pele na TAC' });
-    L.set(`SkLat${lvl}L` as LandmarkKey, { p: [e.xL, e.yMid, zl], how: 'pele na TAC' });
+    if (Number.isFinite(e.xR)) L.set(`SkLat${lvl}R` as LandmarkKey, { p: [e.xR, e.yMid, zl], how: 'pele na TAC' });
+    if (Number.isFinite(e.xL)) L.set(`SkLat${lvl}L` as LandmarkKey, { p: [e.xL, e.yMid, zl], how: 'pele na TAC' });
   }
   if (trachea.length && L.has('Cr')) {
     const zc = L.get('Cr')!.p[2];
@@ -611,17 +626,40 @@ function detectLusoria(inp: ModelInput, G: Grid, img: Map<string, ImageStruct>, 
   const [nx, ny] = G.g.dims, sp = G.g.spacing, o = G.g.origin, mid = inp.midX;
   const hits: { z: number; c: Vec3; area: number }[] = [];
   for (const l of lum) {
-    const y0 = l.yMax + 2, y1 = pvLine(l.z) - 1;
+    const y0 = l.yMax + 2, y1 = pvLine(l.z) - 4;
     if (y1 - y0 < 4) continue;
     let n = 0, sx = 0, sy = 0;
-    for (let j = Math.max(0, Math.round((y0 - o[1]) / sp[1])); j <= Math.min(ny - 1, Math.round((y1 - o[1]) / sp[1])); j++)
-      for (let i = Math.max(0, Math.round((mid - 20 - o[0]) / sp[0])); i <= Math.min(nx - 1, Math.round((mid + 20 - o[0]) / sp[0])); i++) {
-        const v = hu[i + nx * (j + ny * l.k)];
-        if (v >= 150 && v <= 700) {
-          n++;
-          sx += o[0] + i * sp[0];
-          sy += o[1] + j * sp[1];
+    const j0 = Math.max(0, Math.round((y0 - o[1]) / sp[1])), j1 = Math.min(ny - 1, Math.round((y1 - o[1]) / sp[1]));
+    const i0 = Math.max(0, Math.round((mid - 20 - o[0]) / sp[0])), i1 = Math.min(nx - 1, Math.round((mid + 20 - o[0]) / sp[0]));
+    // componentes 2D com contraste (150–700 HU) numa caixa alargada: um vaso é compacto (≤ 250 mm²) e não toca
+    // osso cortical (> 700 HU); o corpo vertebral, mesmo que a linha pré-vertebral estimada fique atrás dele, é rejeitado
+    const bi0 = Math.max(0, i0 - Math.round(15 / sp[0])), bi1 = Math.min(nx - 1, i1 + Math.round(15 / sp[0]));
+    const bj0 = j0, bj1 = Math.min(ny - 1, j1 + Math.round(30 / sp[1]));
+    const bw = bi1 - bi0 + 1, seen = new Uint8Array(bw * (bj1 - bj0 + 1));
+    const at = (i: number, j: number) => hu[i + nx * (j + ny * l.k)];
+    const maxPx = 250 / (sp[0] * sp[1]);
+    for (let j = j0; j <= j1; j++)
+      for (let i = i0; i <= i1; i++) {
+        const v = at(i, j);
+        if (v < 150 || v > 700 || seen[i - bi0 + bw * (j - bj0)]) continue;
+        const st = [[i, j]], comp: number[][] = [];
+        seen[i - bi0 + bw * (j - bj0)] = 1;
+        let cortical = false;
+        while (st.length) {
+          const [ci, cj] = st.pop()!;
+          comp.push([ci, cj]);
+          for (const [di, dj] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+            const qi = ci + di, qj = cj + dj;
+            if (qi < bi0 || qi > bi1 || qj < bj0 || qj > bj1) { cortical ||= qj > bj1; continue; }
+            const w = at(qi, qj);
+            if (w > 700) cortical = true;
+            if (w < 150 || w > 700 || seen[qi - bi0 + bw * (qj - bj0)]) continue;
+            seen[qi - bi0 + bw * (qj - bj0)] = 1;
+            st.push([qi, qj]);
+          }
         }
+        if (cortical || comp.length > maxPx) continue;
+        for (const [ci, cj] of comp) if (cj <= j1 && ci >= i0 && ci <= i1) { n++; sx += o[0] + ci * sp[0]; sy += o[1] + cj * sp[1]; }
       }
     const area = n * sp[0] * sp[1];
     if (area >= 15 && Math.abs(sx / n - mid) < 14) hits.push({ z: l.z, c: [sx / n, sy / n, l.z], area });
@@ -643,6 +681,43 @@ function detectLusoria(inp: ModelInput, G: Grid, img: Map<string, ImageStruct>, 
 }
 
 /**
+ * Face anterior do corpo vertebral na coluna (i, k): 1.º j, depois do primeiro quarto do pescoço, onde começa um
+ * segmento contínuo de osso ≥ 12 mm (cortical com etiqueta BONE ou esponjosa ≥ 150 HU). −1 se não houver.
+ */
+function vertFrontJ(inp: ModelInput, G: Grid, i: number, k: number, a: number, b: number): number {
+  const { nx, ny } = G, sp = G.g.spacing, lab = inp.labels, hu = inp.hu;
+  const isB = (j: number) => {
+    const id = i + nx * (j + ny * k);
+    return lab[id] === LABEL_BONE || (!!hu && hu[id] >= 150 && hu[id] < 2000);
+  };
+  const need = Math.round((hu ? 12 : 6) / sp[1]);
+  // o corpo vertebral é o segmento seguido, 6–25 mm atrás, de mais osso (o canal vertebral e depois a lâmina);
+  // o manúbrio, o hioide e as apófises espinhosas não têm isso
+  const segs: [number, number][] = [];
+  for (let j = Math.round(a + 0.2 * (b - a)); j <= b; j++) {
+    if (!isB(j)) continue;
+    let e = j;
+    while (e + 1 <= b && isB(e + 1)) e++;
+    segs.push([j, e]);
+    j = e;
+  }
+  const lo = Math.round(6 / sp[1]), hi = Math.round(25 / sp[1]), min2 = Math.max(1, Math.round(2 / sp[1]));
+  let first = -1;
+  for (let q = 0; q < segs.length; q++) {
+    const [j, e] = segs[q];
+    if (e - j + 1 < need) continue;
+    if (first < 0) first = j;
+    for (let r = q + 1; r < segs.length; r++) {
+      const g = segs[r][0] - e;
+      if (g > hi) break;
+      if (g >= lo && segs[r][1] - segs[r][0] + 1 >= min2) return j;
+    }
+  }
+  if (first >= 0) return first;
+  return -1;
+}
+
+/**
  * Marcos sem segmentação por IA, só com o osso (etiqueta BONE) e o ar:
  *  - mento: fim inferior da primeira coluna de osso anterior na linha média (de cima para baixo);
  *  - hioide: segmento curto seguinte de osso anterior na linha média, até 6 cm abaixo do mento;
@@ -655,8 +730,12 @@ function boneLandmarks(inp: ModelInput, G: Grid, L: Map<LandmarkKey, { p: Vec3; 
   const iMid = Math.round((mid - o[0]) / sp[0]);
   if (iMid < 0 || iMid >= nx) return;
   const hw = Math.max(1, Math.round(5 / sp[0]));
-  // por corte: osso anterior na linha média
+  const hu = inp.hu;
+  // cortes anonimizados (face apagada: valor constante ≥ 15 mm na coluna anterior da linha média)
+  const defaced = new Uint8Array(nz);
+  // por corte: osso anterior na linha média, ≥ 20 mm à frente da face anterior do corpo vertebral (exclui o arco do atlas)
   const ant: ({ y: number; pts: Vec3[] } | null)[] = new Array(nz).fill(null);
+  const vfY = new Float32Array(nz).fill(NaN);
   for (let k = 0; k < nz; k++) {
     let a = -1, b = -1;
     for (let j = 0; j < ny; j++) if (lab[iMid + nx * (j + ny * k)] !== LABEL_NONE) {
@@ -664,7 +743,19 @@ function boneLandmarks(inp: ModelInput, G: Grid, L: Map<LandmarkKey, { p: Vec3; 
       b = j;
     }
     if (a < 0 || b - a < 20 / sp[1]) continue;
-    const jMax = Math.round(a + 0.4 * (b - a));
+    if (hu) {
+      let run = 1, best = 1;
+      for (let j = a + 1; j <= b; j++) {
+        const v = hu[iMid + nx * (j + ny * k)], u = hu[iMid + nx * (j - 1 + ny * k)];
+        run = v === u && v > -500 && v < 500 ? run + 1 : 1;
+        best = Math.max(best, run);
+      }
+      if (best * sp[1] >= 15) defaced[k] = 1;
+    }
+    const vj = vertFrontJ(inp, G, iMid, k, a, b);
+    const vf = vj >= 0 ? vj : Math.round(a + 0.6 * (b - a));
+    if (vj >= 0) vfY[k] = o[1] + vj * sp[1];
+    const jMax = Math.min(Math.round(a + 0.5 * (b - a)), vf - Math.round(20 / sp[1]));
     const pts: Vec3[] = [];
     for (let j = a; j <= jMax; j++)
       for (let di = -hw; di <= hw; di++) {
@@ -674,55 +765,93 @@ function boneLandmarks(inp: ModelInput, G: Grid, L: Map<LandmarkKey, { p: Vec3; 
       }
     if (pts.length) ant[k] = { y: Math.min(...pts.map((p) => p[1])), pts };
   }
-  // segmentos contíguos (de cima para baixo), tolerando 2 mm de falha
-  const runs: { top: number; bot: number }[] = [];
-  const gap = Math.max(1, Math.round(2 / sp[2]));
+  const nearDefaced = (k: number, mm = 6) => {
+    const r = Math.round(mm / sp[2]);
+    for (let q = Math.max(0, k - r); q <= Math.min(nz - 1, k + r); q++) if (defaced[q]) return true;
+    return false;
+  };
+  const anyDefaced = defaced.some((x) => x);
+  // segmentos contíguos (de cima para baixo), tolerando 3 mm de falha
+  type Run = { top: number; bot: number; pts: Vec3[] };
+  const runs: Run[] = [];
+  const gap = Math.max(1, Math.round(3 / sp[2]));
   for (let k = nz - 1; k >= 0; k--) {
-    if (!ant[k]) continue;
+    if (!ant[k] || defaced[k]) continue;
     const r = runs[runs.length - 1];
-    if (r && r.bot - k <= gap + 1) r.bot = k;
-    else runs.push({ top: k, bot: k });
+    if (r && r.bot - k <= gap + 1 && Math.abs(ant[k]!.y - ant[r.bot]!.y) <= 10) {
+      r.bot = k;
+      r.pts.push(...ant[k]!.pts);
+    } else runs.push({ top: k, bot: k, pts: [...ant[k]!.pts] });
   }
-  const lenMm = (r: { top: number; bot: number }) => (r.top - r.bot + 1) * sp[2];
+  const lenMm = (r: Run) => (r.top - r.bot + 1) * sp[2];
   const mean = (ps: Vec3[]) => mul(ps.reduce((a, p) => add(a, p), [0, 0, 0] as Vec3), 1 / ps.length);
-  // mandíbula: o par mais baixo «segmento longo (≥ 12 mm) seguido de um curto (hioide, 2–22 mm) 0,6–6 cm abaixo»;
-  // sem par, o segmento longo mais baixo acima da traqueia que não toca no fundo do exame
-  const isShort = (r: { top: number; bot: number }) => lenMm(r) >= 2 && lenMm(r) <= 22;
-  let pairI = -1;
-  for (let i = 0; i + 1 < runs.length; i++) {
-    const g = (runs[i].bot - runs[i + 1].top) * sp[2];
-    if (lenMm(runs[i]) >= 12 && isShort(runs[i + 1]) && g >= 6 && g <= 60) pairI = i;
+  /** mandíbula: arco largo — osso a |dx| 38–55 mm até 5 cm atrás da face anterior, à mesma altura (o hioide é mais estreito) */
+  const mandibleLike = (r: Run) => {
+    const yF = Math.min(...r.pts.map((p) => p[1]));
+    let n = 0;
+    const j0 = Math.max(0, Math.round((yF - 5 - o[1]) / sp[1])), j1 = Math.min(ny - 1, Math.round((yF + 50 - o[1]) / sp[1]));
+    for (let k = r.bot; k <= r.top; k++)
+      for (let j = j0; j <= j1; j++)
+        for (const s of [-1, 1])
+          for (let dx = 38; dx <= 55; dx += sp[0]) {
+            const i = Math.round((mid + s * dx - o[0]) / sp[0]);
+            if (i >= 0 && i < nx && lab[i + nx * (j + ny * k)] === LABEL_BONE) n++;
+          }
+    return n * sp[0] * sp[1] * sp[2] >= 150;
+  };
+  /** distância (mm) da face anterior do segmento à face anterior da vértebra, no mesmo corte */
+  const anteriorGap = (r: Run) => {
+    let g = -Infinity;
+    for (let k = r.bot; k <= r.top; k++) if (ant[k] && Number.isFinite(vfY[k])) g = Math.max(g, vfY[k] - ant[k]!.y);
+    return g;
+  };
+  const okRun = (r: Run) => r.pts.length >= 3 && lenMm(r) <= 30 && r.bot > Math.round(20 / sp[2]) && anteriorGap(r) >= 30;
+  if ((globalThis as { __NA_DEBUG?: boolean }).__NA_DEBUG)
+    console.log('runs', runs.map((r) => `${(o[2] + r.top * sp[2]).toFixed(0)}..${(o[2] + r.bot * sp[2]).toFixed(0)} n${r.pts.length} y${Math.min(...r.pts.map((p) => p[1])).toFixed(0)} m${mandibleLike(r) ? 1 : 0} g${anteriorGap(r).toFixed(0)}${nearDefaced(r.top) || nearDefaced(r.bot) ? ' D' : ''}`).join(' | '));
+  // mandíbula: o segmento largo mais baixo que tem, até 6 cm abaixo, um segmento estreito à frente da coluna (hioide)
+  const hyoidBelow = (i: number) => {
+    for (let j = i + 1; j < runs.length; j++) {
+      if ((runs[i].bot - runs[j].top) * sp[2] > 60) return -1;
+      if (okRun(runs[j]) && !mandibleLike(runs[j])) return j;
+    }
+    return -1;
+  };
+  let mandI = -1;
+  for (let i = 0; i < runs.length; i++) {
+    const r = runs[i];
+    if (r.pts.length >= 10 && lenMm(r) >= 6 && mandibleLike(r) && r.bot > 0 && hyoidBelow(i) >= 0) mandI = i;
   }
-  const trTop = trachea.length ? Math.max(...trachea.map((l) => l.k)) : -1;
-  const mandRun = pairI >= 0 ? runs[pairI] : [...runs].reverse().find((r) => lenMm(r) >= 12 && r.bot > 0 && r.bot > trTop);
+  const mandRun = mandI >= 0 ? runs[mandI] : null;
   let me = L.get('Me')?.p;
-  if (mandRun && !me) {
+  if (mandRun && !me && !nearDefaced(mandRun.bot)) {
     const zB = o[2] + mandRun.bot * sp[2];
-    const low: Vec3[] = [];
-    for (let k = mandRun.bot; k <= mandRun.bot + Math.round(2 / sp[2]) && k < nz; k++) low.push(...(ant[k]?.pts ?? []));
+    const low = mandRun.pts.filter((p) => p[2] < zB + 2.5);
     const yMin = Math.min(...low.map((p) => p[1]));
-    const front = low.filter((p) => p[1] < yMin + 8 && p[2] < zB + 2.5);
+    const front = low.filter((p) => p[1] < yMin + 8);
     me = mean(front.length ? front : low);
     L.set('Me', { p: me, how: 'osso na TAC (sem IA)' });
   }
-  if (me && !L.has('Hy')) {
-    const kMe = G.k(me[2]);
-    const hy = pairI >= 0 && L.get('Me')?.how.includes('sem IA') ? runs[pairI + 1] : runs.find((r) => r.top < kMe - Math.round(6 / sp[2]) && (kMe - r.top) * sp[2] < 60 && isShort(r));
-    if (hy) {
-      const pts: Vec3[] = [];
-      for (let k = hy.bot; k <= hy.top; k++) pts.push(...(ant[k]?.pts ?? []));
-      L.set('Hy', { p: mean(pts), how: 'osso na TAC (sem IA)' });
-    }
+  if (!L.has('Hy')) {
+    // hioide: 1.º segmento curto, não mandibular, abaixo da mandíbula (≤ 6 cm do mento) ou da zona anonimizada
+    const kRef = mandRun ? mandRun.bot : anyDefaced ? Math.min(...[...defaced.keys()].filter((k) => defaced[k])) : nz - 1;
+    const hy = mandI >= 0 && !nearDefaced(runs[hyoidBelow(mandI)].top, 4) ? runs[hyoidBelow(mandI)] : runs.find((r) => r.top < kRef && okRun(r) && !nearDefaced(r.top, 4) && !mandibleLike(r) && (!me || (G.k(me[2]) - r.top) * sp[2] <= 60) && (mandRun || anyDefaced || r.top < nz - Math.round(30 / sp[2])));
+    if (hy) L.set('Hy', { p: mean(hy.pts), how: 'osso na TAC (sem IA)' });
   }
   if (me && (!L.has('GoR') || !L.has('GoL'))) {
     // componente 3D do osso ligado ao mento, numa janela em z que exclui a maxila e a base do crânio
     const kLo = Math.max(0, G.k(me[2] - 4)), kHi = Math.min(nz - 1, G.k(me[2] + 30));
+    let cut = false;
+    for (let k = kLo; k <= kHi; k++) if (defaced[k]) cut = true;
     let seed = G.idx(me);
     if (seed >= 0 && lab[seed] !== LABEL_BONE) {
-      const near = ant[G.k(me[2])]?.pts ?? ant[mandRun?.bot ?? 0]?.pts ?? [];
-      seed = near.length ? G.idx(near[0]) : -1;
+      const near = mandRun?.pts ?? [];
+      let bd = Infinity;
+      for (const p of near) if (dist(p, me) < bd) {
+        bd = dist(p, me);
+        seed = G.idx(p);
+      }
     }
-    if (seed >= 0 && lab[seed] === LABEL_BONE) {
+    if (!cut && seed >= 0 && lab[seed] === LABEL_BONE) {
       const vis = new Set<number>([seed]);
       const stack = [seed];
       const pts: Vec3[] = [];
@@ -747,6 +876,7 @@ function boneLandmarks(inp: ModelInput, G: Grid, L: Map<LandmarkKey, { p: Vec3; 
       }
     }
   }
+  if (anyDefaced) L.set('__defaced' as LandmarkKey, { p: [0, 0, 0], how: 'face anonimizada' });
   const hyP = L.get('Hy')?.p;
   if (hyP && !L.has('Cr') && trachea.length) {
     let best: { z: number; y: number; n: number } | null = null;
@@ -874,6 +1004,7 @@ export function buildNeckModel(inp: ModelInput): NeckModel {
   if (used.length < 4) throw new Error(`Só ${used.length} marco(s) encontrado(s): marque pelo menos o mento, os gónios e o hioide (cursor 2D → «usar cursor») ou corra a IA de segmentação.`);
   const src1 = used.map((l) => l.canon), dst1 = used.map((l) => l.pos!);
   const warp1 = fitWarp(src1, dst1, 0);
+  if ((auto as Map<string, unknown>).has('__defaced')) warnings.push('Exame com a face anonimizada (zona apagada): o que lá estava (mento, gónios) vem do atlas ou tem de ser marcado à mão.');
   if (warp1.kind !== 'tps') warnings.push('Poucos marcos: o atlas foi só transladado (sem ajuste de forma).');
 
   // 2) âncoras da imagem: pares atlas canónico → estrutura do doente
@@ -1355,14 +1486,17 @@ export function buildNeckModel(inp: ModelInput): NeckModel {
     }
     // incerteza: relação (fixa) ou atlas (cresce com a distância às âncoras)
     const rel = relSigma.get(st.id);
+    // calibração com TAC reais (README, «Validação em TAC reais»): sem vasos da imagem, o erro mediano da carótida
+    // ficou ≈ 0,45 × o erro «deixar um de fora» dos marcos, para além do termo do atlas → soma em quadratura
+    const atlasSig = (d: number) => Math.min(25, Math.hypot(def.sigma0 + 0.06 * d, CALIB_LOO_K * (looMean ?? 0)));
     st.sigma = st.pts.map((p) => {
       if (rel !== undefined) return rel;
       const n = anchorIdx.nearest(p, 120);
-      return Math.min(20, def.sigma0 + 0.06 * (n ? n.d : 120));
+      return atlasSig(n ? n.d : 120);
     });
     if (st.mesh && rel === undefined) {
       const n = anchorIdx.nearest(st.pts[0], 120);
-      st.sigma = [Math.min(20, def.sigma0 + 0.06 * (n ? n.d : 120))];
+      st.sigma = [atlasSig(n ? n.d : 120)];
     }
     st.sigmaMm = Math.max(...st.sigma);
   }

@@ -71,3 +71,65 @@ describe.skipIf(!RT)('calibração: RTSTRUCT/SEG reais', () => {
     expect(n).toBeGreaterThan(0);
   }, 600000);
 });
+
+/**
+ * Modelo anatómico do pescoço numa TAC cervical real, SEM IA (só osso/ar/HU):
+ *   SURGIPLAN_HN_DICOM  pasta(s) separadas por «,» com TAC cervicais
+ *   SURGIPLAN_HN_OUT    (opcional) pasta para gravar cortes + pontos (JSON) para inspeção visual
+ * Mede o erro da carótida comum do modelo contra o lúmen contrastado mais medial (HU 150–600) no mesmo corte.
+ */
+const HN = process.env.SURGIPLAN_HN_DICOM;
+describe.skipIf(!HN)('calibração: modelo do pescoço em TAC reais', () => {
+  it('marcos sem IA e erro da carótida', async () => {
+    const { segment, defaultSegParams } = await import('../src/core/segmentation');
+    const { estimateMidX } = await import('../src/core/edits');
+    const { buildNeckModel } = await import('../src/core/neckAtlas');
+    const { carotidLumenError } = await import('../src/core/neckModelPlus');
+    const { writeFileSync, mkdirSync } = await import('node:fs');
+    const counts: number[] = [];
+    (globalThis as { __NA_DEBUG?: boolean }).__NA_DEBUG = true;
+    for (const [n, dir] of HN!.split(',').entries()) {
+      const vol = await loadCT(files(dir));
+      const seg = segment(vol, defaultSegParams(vol));
+      const midX = estimateMidX({ labels: seg.labels, depth: seg.depth, dims: vol.dims, spacing: vol.spacing, origin: vol.origin });
+      const m = buildNeckModel({ vol, labels: seg.labels, structs: null, names: new Map(), midX, hu: vol.data });
+      const err = carotidLumenError(m, vol, midX);
+      console.log(`TAC ${n + 1}: ${vol.dims.join('×')} ${vol.spacing.map((x) => x.toFixed(2)).join('×')} midX ${midX.toFixed(0)}`);
+      console.log(m.landmarks.map((l) => `${l.key}:${l.pos ? l.pos.map((x) => x.toFixed(0)).join(',') : '—'}${l.looMm !== undefined ? '(' + l.looMm.toFixed(0) + ')' : ''} ${l.how ?? ''}`).join('\n'));
+      console.log('variantes', m.variants.map((v) => `${v.id}:${v.status}`).join(' '), '| LOO', m.looMeanMm?.toFixed(1));
+      for (const side of ['R', 'L'] as const) {
+        const e = err?.[side], sg = m.structures.find((st) => st.id === `cca:${side}`)?.sigmaMm;
+        if (e && sg) console.log(`incerteza cca:${side}: σ ${sg.toFixed(1)} mm vs erro mediano ${e.medianMm.toFixed(1)} mm`);
+        // calibrada: o erro mediano medido não pode ultrapassar 1,5 σ (nem σ ser > 3× o erro)
+        if (e && sg && e.n >= 5) { expect(e.medianMm).toBeLessThan(1.5 * sg); expect(sg).toBeLessThan(3 * e.medianMm + 5); }
+      }
+      console.log('carótida', JSON.stringify(err));
+      const out = process.env.SURGIPLAN_HN_OUT;
+      if (out) {
+        mkdirSync(out, { recursive: true });
+        const [nx, ny, nz] = vol.dims;
+        const L = (k: string) => m.landmarks.find((l) => l.key === k)?.pos;
+        const ax = (z: number) => {
+          const k = Math.max(0, Math.min(nz - 1, Math.round((z - vol.origin[2]) / vol.spacing[2])));
+          return Array.from(vol.data.subarray(k * nx * ny, (k + 1) * nx * ny));
+        };
+        const iM = Math.round((midX - vol.origin[0]) / vol.spacing[0]);
+        const sag: number[] = [];
+        for (let k = 0; k < nz; k++) for (let j = 0; j < ny; j++) sag.push(vol.data[iM + nx * (j + ny * k)]);
+        const pick = (id: string) => m.structures.find((s) => s.id === id)?.pts ?? [];
+        writeFileSync(`${out}/hn${n + 1}.json`, JSON.stringify({
+          dims: vol.dims, spacing: vol.spacing, origin: vol.origin, midX,
+          landmarks: m.landmarks.filter((l) => l.pos).map((l) => ({ key: l.key, p: l.pos })),
+          axHy: L('Hy') ? { z: L('Hy')![2], d: ax(L('Hy')![2]) } : null,
+          axCr: L('Cr') ? { z: L('Cr')![2] - 15, d: ax(L('Cr')![2] - 15) } : null,
+          axLu: (() => { const p = (m.variants.find((v) => v.id === 'lusoria') as { pos?: number[] })?.pos; return p ? { z: p[2], d: ax(p[2]), p } : null; })(),
+          sag,
+          lines: Object.fromEntries(['cca:R', 'cca:L', 'ijv:R', 'ijv:L', 'vagus:R', 'vagus:L', 'rln:R', 'rln:L', 'thy:R', 'thy:L'].map((id) => [id, pick(id)])),
+          err,
+        }));
+      }
+      counts.push(m.landmarks.filter((l) => l.pos).length);
+    }
+    for (const c of counts) expect(c).toBeGreaterThan(8);
+  }, 1200000);
+});

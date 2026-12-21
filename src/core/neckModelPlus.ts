@@ -404,3 +404,80 @@ export function applyCalibration(model: Pick<NeckModel, 'structures'>, stats: Ac
   }
   return out;
 }
+
+// ---------------------------------------------------------------- validação em TAC real
+/**
+ * Erro da carótida comum do modelo contra o lúmen contrastado da TAC (sem IA): em cada corte entre 3 cm abaixo da
+ * cricoide e o hioide, procura manchas de 150–600 HU (15–120 mm²) num raio de 30 mm do ponto do modelo, lateral à
+ * traqueia (|dx| > 12 mm), e escolhe a mais medial (a carótida é medial à jugular). Devolve o erro por lado
+ * (mediana, máximo, nº de cortes) ou null se não houver contraste/manchas.
+ */
+export function carotidLumenError(model: Pick<NeckModel, 'structures' | 'landmarks'>, vol: Volume, midX: number) {
+  const L = (k: string) => model.landmarks.find((l) => l.key === k)?.pos ?? null;
+  const hy = L('Hy'), cr = L('Cr');
+  if (!hy || !cr) return null;
+  const [nx, ny, nz] = vol.dims, sp = vol.spacing, o = vol.origin;
+  const out: Record<string, { medianMm: number; maxMm: number; n: number } | null> = {};
+  for (const S of ['R', 'L'] as const) {
+    const st = model.structures.find((s) => s.id === `cca:${S}`);
+    if (!st?.pts) {
+      out[S] = null;
+      continue;
+    }
+    const pts = [...st.pts].sort((a, b) => a[2] - b[2]);
+    const errs: number[] = [];
+    for (let z = cr[2] - 30; z <= hy[2]; z += 4) {
+      const k = Math.round((z - o[2]) / sp[2]);
+      if (k < 0 || k >= nz) continue;
+      let p: Vec3 | null = null;
+      for (let i = 0; i + 1 < pts.length; i++)
+        if (pts[i][2] <= z && pts[i + 1][2] >= z) {
+          const t = (z - pts[i][2]) / Math.max(1e-6, pts[i + 1][2] - pts[i][2]);
+          p = [pts[i][0] + (pts[i + 1][0] - pts[i][0]) * t, pts[i][1] + (pts[i + 1][1] - pts[i][1]) * t, z];
+        }
+      if (!p) continue;
+      // componentes conexas 2D das manchas brilhantes na janela
+      const R = 30, i0 = Math.max(0, Math.round((p[0] - R - o[0]) / sp[0])), i1 = Math.min(nx - 1, Math.round((p[0] + R - o[0]) / sp[0]));
+      const j0 = Math.max(0, Math.round((p[1] - R - o[1]) / sp[1])), j1 = Math.min(ny - 1, Math.round((p[1] + R - o[1]) / sp[1]));
+      const w = i1 - i0 + 1, h = j1 - j0 + 1;
+      const lab = new Int32Array(w * h).fill(-1);
+      const bright = (i: number, j: number) => {
+        const v = vol.data[i + nx * (j + ny * k)];
+        return v >= 150 && v <= 600;
+      };
+      let best: { c: Vec3; ax: number } | null = null;
+      let comp = 0;
+      for (let jj = 0; jj < h; jj++)
+        for (let ii = 0; ii < w; ii++) {
+          if (lab[ii + w * jj] >= 0 || !bright(i0 + ii, j0 + jj)) continue;
+          const stack = [ii + w * jj];
+          lab[ii + w * jj] = comp;
+          let n = 0, sx = 0, sy = 0;
+          while (stack.length) {
+            const q = stack.pop()!;
+            const a = q % w, b = Math.floor(q / w);
+            n++;
+            sx += o[0] + (i0 + a) * sp[0];
+            sy += o[1] + (j0 + b) * sp[1];
+            for (const [da, db] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+              const A = a + da, B = b + db;
+              if (A < 0 || B < 0 || A >= w || B >= h || lab[A + w * B] >= 0 || !bright(i0 + A, j0 + B)) continue;
+              lab[A + w * B] = comp;
+              stack.push(A + w * B);
+            }
+          }
+          comp++;
+          const area = n * sp[0] * sp[1];
+          if (area < 15 || area > 120) continue;
+          const c: Vec3 = [sx / n, sy / n, z];
+          if (Math.hypot(c[0] - p[0], c[1] - p[1]) > R || Math.abs(c[0] - midX) < 12 || (c[0] - midX) * (S === 'R' ? -1 : 1) < 0) continue;
+          const ax = Math.abs(c[0] - midX);
+          if (!best || ax < best.ax) best = { c, ax };
+        }
+      if (best) errs.push(Math.hypot(best.c[0] - p[0], best.c[1] - p[1]));
+    }
+    errs.sort((a, b) => a - b);
+    out[S] = errs.length >= 3 ? { medianMm: errs[Math.floor(errs.length / 2)], maxMm: errs[errs.length - 1], n: errs.length } : null;
+  }
+  return out;
+}
