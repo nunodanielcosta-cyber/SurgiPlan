@@ -3,9 +3,8 @@
  */
 import type { Vec3, Volume } from '../core/volume';
 import type { Viewer3D } from '../viewer/viewer3d';
-import * as NA from '../core/neckAtlas';
 import type { Kind, LandmarkKey, ModelStructure, NeckModel, Variant } from '../core/neckAtlas';
-import { accuracyStats, applyCalibration, distanceToStructure, type AccuracyEntry, type FascialSpace, type RiskRow } from '../core/neckModelPlus';
+import type { AccuracyEntry, FascialSpace, RiskRow } from '../core/neckModelPlus';
 import type { Diff } from '../core/edits';
 import type { MeshData } from '../core/surfaceNets';
 import type { AnalysisClient } from '../worker/analysisClient';
@@ -44,6 +43,18 @@ const GROUPS: { key: string; name: string; kinds: Kind[] }[] = [
   { key: 'cartilagem', name: 'Cartilagens e esófago', kinds: ['cartilagem', 'víscera'] },
 ];
 const SOURCE_TXT: Record<string, string> = { imagem: 'da imagem', relação: 'por relação', atlas: 'atlas' };
+
+// o atlas (~35 KB) só é carregado quando a etapa «Modelo» é usada (code-splitting)
+type NAMod = typeof import('../core/neckAtlas');
+type NPMod = typeof import('../core/neckModelPlus');
+let NA: NAMod = null as unknown as NAMod, NP: NPMod = null as unknown as NPMod;
+let libsP: Promise<void> | null = null;
+export const modelLibs = () =>
+  (libsP ??= Promise.all([import('../core/neckAtlas'), import('../core/neckModelPlus')]).then(([a, b]) => {
+    NA = a;
+    NP = b;
+  }));
+const libsReady = () => NA !== null && NP !== null;
 
 const ACC_KEY = 'surgiplan-model-accuracy-v1';
 const LEVEL_COL: Record<string, string> = { IA: '#f4d03f', IB: '#f5b041', IIA: '#58d68d', IIB: '#45b39d', III: '#5dade2', IV: '#a569bd', VA: '#ec7063', VB: '#cd6155', VI: '#f0b27a', VII: '#aab7b8' };
@@ -155,14 +166,17 @@ export class ModelTool {
     }
     this.d.busy(true, 'A ajustar o modelo anatómico…');
     try {
+      await modelLibs();
       const nr = ($('md-nonrec') as HTMLSelectElement).value;
       const args = { manual: this.manual, tumorDisplaces: ($('md-tumor') as HTMLSelectElement).value === 'desloca', nonRecurrentRight: nr === 'sim' ? true : nr === 'nao' ? false : ('auto' as const) };
       await new Promise((r) => setTimeout(r, 0));
       this.model = this.d.analysis
         ? await this.d.analysis.run('neckModel', args)
         : NA.buildNeckModel({ vol: v, labels, structs: this.d.structs(), names: this.d.names(), midX: this.d.midX(), hu: v.data, ...args });
-      this.calibrated = ($('md-acc-cal') as HTMLInputElement).checked ? applyCalibration(this.model, accuracyStats(this.loadAcc())) : [];
+      this.calibrated = ($('md-acc-cal') as HTMLInputElement).checked ? NP.applyCalibration(this.model, NP.accuracyStats(this.loadAcc())) : [];
       this.risk = this.spaces = this.levels = null;
+      this.removed.clear();
+      this.partial.clear();
       $('md-risk-out').innerHTML = $('md-spaces-out').innerHTML = $('md-levels-out').innerHTML = '';
       this.d.viewer.clearCustom('modelo:');
       this.render();
@@ -170,6 +184,7 @@ export class ModelTool {
       this.fillAccSelect();
       const m = this.model;
       this.d.log(`Modelo anatómico do pescoço: ${m.landmarks.filter((l) => l.pos).length} marcos, ${m.imageAnchors.length} estruturas da imagem como âncoras${m.looMeanMm !== null ? `, erro de ancoragem ≈ ${fmt(m.looMeanMm, 1)} mm` : ''}.`);
+      if ((this.d.activeDiffs?.() ?? []).length) this.planChanged();
     } catch (e) {
       $('md-summary').innerHTML = `<div class="alert warn small">${esc((e as Error).message)}</div>`;
       this.renderLandmarks();
@@ -181,7 +196,10 @@ export class ModelTool {
   clear() {
     this.model = null;
     this.risk = this.spaces = this.levels = null;
+    this.removed.clear();
+    this.partial.clear();
     this.study = null;
+    this.onRisk?.();
     this.d.viewer.clearCustom('modelo:');
     if (($('md-only') as HTMLInputElement).checked) {
       ($('md-only') as HTMLInputElement).checked = false;
@@ -223,8 +241,8 @@ export class ModelTool {
     if (!this.model || this.study) return this.isolate();
     const halo = ($('md-halo') as HTMLInputElement).checked;
     for (const s of this.model.structures) {
-      if (!this.isShown(s)) continue;
-      const op = s.source === 'atlas' ? 0.8 : !s.mesh && s.pts?.length === 1 && s.source !== 'imagem' ? 0.6 : 1;
+      if (!this.isShown(s) || this.removed.has(s.id)) continue;
+      const op = (s.source === 'atlas' ? 0.8 : !s.mesh && s.pts?.length === 1 && s.source !== 'imagem' ? 0.6 : 1) * (this.partial.has(s.id) ? 0.45 : 1);
       V.setCustomMesh(`modelo:s:${s.id}`, this.meshOf(s), s.color, op);
       if (halo && s.source !== 'imagem') {
         if (s.pts && s.pts.length >= 2 && !s.mesh) V.setCustomMesh(`modelo:halo:${s.id}`, NA.tubeMesh(s.pts, s.pts.map((_, i) => (s.r?.[i] ?? 1) + (s.sigma[i] ?? s.sigmaMm))), s.color, 0.12);
@@ -247,6 +265,7 @@ export class ModelTool {
   }
 
   private renderLandmarks() {
+    if (!libsReady()) return void modelLibs().then(() => this.renderLandmarks());
     const m = this.model;
     const LM = NA.LANDMARKS;
     const rows = LM.map((l) => {
@@ -285,7 +304,7 @@ export class ModelTool {
       `<p class="small muted">Estruturas «por relação» e «atlas» são <b>inferidas</b> (não visíveis na TAC): a auréola mostra a incerteza. Confirmar sempre clinicamente (neuromonitorização, Doppler, identificação cirúrgica).</p>`;
     const order: Record<string, number> = { nervo: 0, paratiroide: 1, artéria: 2, veia: 3, glândula: 4, músculo: 5, cartilagem: 6, víscera: 7 };
     const rows = [...S].sort((a, b) => order[a.kind] - order[b.kind] || a.name.localeCompare(b.name)).map((s) => {
-      const flags = [s.inTumor ? `<span class="warnc">${s.displaced ? 'deslocado pelo tumor' : 'no tumor'}</span>` : '', s.conflicts ? `${s.conflicts} pt. ajustados à imagem` : '', s.note ? `<span class="muted" title="${esc(s.note)}">ⓘ</span>` : ''].filter(Boolean).join(' ');
+      const flags = [this.removed.has(s.id) ? '<b class="warnc">ressecada no plano</b>' : this.partial.has(s.id) ? '<span class="warnc">parcialmente no campo</span>' : '', s.inTumor ? `<span class="warnc">${s.displaced ? 'deslocado pelo tumor' : 'no tumor'}</span>` : '', s.conflicts ? `${s.conflicts} pt. ajustados à imagem` : '', s.note ? `<span class="muted" title="${esc(s.note)}">ⓘ</span>` : ''].filter(Boolean).join(' ');
       const src = s.source === 'imagem' ? `<span title="${esc(s.imageName ?? '')}">${SOURCE_TXT[s.source]}</span>` : SOURCE_TXT[s.source];
       return `<tr data-id="${s.id}" style="cursor:pointer"><td><i class="sw" style="background:${s.color}"></i> ${esc(s.name)}${s.critical ? ' <b class="warnc" title="estrutura crítica">!</b>' : ''}</td><td>${src}</td><td>±${fmt(s.sigmaMm, 0)} mm</td><td>${s.tumorMinMm !== null ? fmt(s.tumorMinMm, 0) + ' mm' : '—'}</td><td>${flags}</td></tr>`;
     });
@@ -306,29 +325,99 @@ export class ModelTool {
   }
 
   // ------------------------------------------------------------ estruturas em risco
-  async computeRisk() {
-    if (!this.need()) return;
+  /**
+   * Chamado depois de cada operação do plano (e ao desfazer/refazer): com «Seguir o plano» ligado, o risco é
+   * recalculado em segundo plano e as estruturas ressecadas saem do modelo, sem premir «Calcular».
+   */
+  planChanged() {
+    if (!this.model || !($('md-follow') as HTMLInputElement | null)?.checked) return;
+    clearTimeout(this.followT);
+    this.followT = setTimeout(() => void this.computeRisk(true), 400);
+  }
+  private followT: ReturnType<typeof setTimeout> | undefined;
+  private riskSeq = 0;
+  /** estruturas ressecadas no plano (≥ 95 % dentro do campo) e parcialmente ressecadas (≥ 30 %) */
+  removed = new Set<string>();
+  partial = new Set<string>();
+
+  async computeRisk(quiet = false) {
+    if (quiet ? !this.model : !this.need()) return;
     const diffs = this.d.activeDiffs?.() ?? [];
+    const seq = ++this.riskSeq;
     if (!diffs.length) {
+      const had = this.risk !== null || this.removed.size > 0;
+      this.risk = null;
+      this.removed.clear();
+      this.partial.clear();
       $('md-risk-out').innerHTML = '<p class="small muted">Ainda não há ressecções nem esvaziamentos simulados no plano (Cirurgia / Oncologia).</p>';
+      if (had) this.render();
+      this.onRisk?.();
       return;
     }
     const margin = Number(($('md-risk-margin') as HTMLInputElement).value) || 5;
-    this.d.busy(true, 'A cruzar o plano com o modelo…');
+    if (!quiet) this.d.busy(true, 'A cruzar o plano com o modelo…');
     try {
-      if (this.d.analysis) this.risk = await this.d.analysis.run('modelRisk', { model: this.lite(), diffs, marginMm: margin });
-      else {
-        const { removedMask, structuresAtRisk } = await import('../core/neckModelPlus');
-        this.risk = structuresAtRisk(this.model!, this.d.volume()!, removedMask(this.d.labels()!.length, diffs), margin);
-      }
+      const risk = this.d.analysis
+        ? await this.d.analysis.run('modelRisk', { model: this.lite(), diffs, marginMm: margin })
+        : NP.structuresAtRisk(this.model!, this.d.volume()!, NP.removedMask(this.d.labels()!.length, diffs), margin);
+      if (seq !== this.riskSeq || !this.model) return; // chegou um pedido mais recente
+      this.risk = risk;
+      const before = [...this.removed].join();
+      // as glândulas da imagem são desenhadas como elipsoides ajustados à segmentação (forma aproximada):
+      // basta metade do elipsoide no campo; as do modelo (tubos/pontos) precisam de ≥ 95 %
+      const full = (r: RiskRow) => r.removedFrac >= (r.source === 'imagem' ? 0.5 : 0.95);
+      this.removed = new Set(risk.filter(full).map((r) => r.id));
+      this.partial = new Set(risk.filter((r) => !full(r) && r.removedFrac >= 0.3).map((r) => r.id));
       this.renderRisk(margin);
-      const crit = this.risk.filter((r) => r.critical && r.status !== 'afastada');
-      this.d.log(`Estruturas em risco no plano (modelo): ${crit.length ? crit.map((r) => `${esc(r.name)} (${r.status}, P≈${fmt(100 * r.pInField, 0)} %)`).join(', ') : 'nenhuma estrutura crítica no campo nem a menos de ' + margin + ' mm'}.`);
+      this.render();
+      const crit = risk.filter((r) => r.critical && r.status !== 'afastada');
+      const removedNow = [...this.removed].filter((id) => !before.split(',').includes(id));
+      if (!quiet) this.d.log(`Estruturas em risco no plano (modelo): ${crit.length ? crit.map((r) => `${esc(r.name)} (${r.status}, P≈${fmt(100 * r.pInField, 0)} %)`).join(', ') : 'nenhuma estrutura crítica no campo nem a menos de ' + margin + ' mm'}.`);
+      else if (removedNow.length || crit.some((r) => r.status === 'no campo')) {
+        const names = removedNow.map((id) => risk.find((r) => r.id === id)!.name);
+        const inField = crit.filter((r) => r.status === 'no campo' && !this.removed.has(r.id)).map((r) => r.name);
+        this.d.log(`Modelo atualizado com o plano: ${names.length ? `ressecadas ${names.map(esc).join(', ')}` : ''}${names.length && inField.length ? '; ' : ''}${inField.length ? `no campo ${inField.map(esc).join(', ')}` : ''}.`);
+      }
+      this.onRisk?.();
     } catch (e) {
-      this.d.toast((e as Error).message);
+      if (!quiet) this.d.toast((e as Error).message);
     } finally {
-      this.d.busy(false);
+      if (!quiet) this.d.busy(false);
     }
+  }
+  /** avisado quando o risco muda (modo bloco) */
+  onRisk?: () => void;
+
+  private stepCache = new WeakMap<object, { margin: number; rows: RiskRow[] }>();
+  /**
+   * Modo bloco: estruturas do modelo em risco NESTE passo (só a operação do passo, não o plano acumulado),
+   * com a distância e a incerteza. Destaca no 3D a estrutura crítica mais próxima. '' sem modelo.
+   */
+  async stepRiskHtml(diff: Diff | null): Promise<string> {
+    if (!this.model || !diff) {
+      if (this.model) this.d.viewer.setCustomMesh('modelo:sel', null);
+      return '';
+    }
+    const margin = Number(($('md-risk-margin') as HTMLInputElement | null)?.value) || 5;
+    let c = this.stepCache.get(diff);
+    if (!c || c.margin !== margin) {
+      const rows = this.d.analysis
+        ? await this.d.analysis.run('modelRisk', { model: this.lite(), diffs: [diff], marginMm: margin })
+        : NP.structuresAtRisk(this.model, this.d.volume()!, NP.removedMask(this.d.labels()!.length, [diff]), margin);
+      this.stepCache.set(diff, (c = { margin, rows }));
+    }
+    // críticas primeiro (nervos e vasos que não se podem lesar), depois pela distância
+    const show = c.rows.filter((r) => r.status !== 'afastada' || (r.critical && r.pInField >= 0.05)).sort((a, b) => Number(b.critical) - Number(a.critical) || a.signedMm - b.signedMm);
+    const top = show.find((r) => r.critical);
+    const st = top && this.model.structures.find((s) => s.id === top.id);
+    if (st) this.highlight(st);
+    else this.d.viewer.setCustomMesh('modelo:sel', null);
+    if (!show.length) return `<div class="or-risk ok">Modelo: nenhuma estrutura a menos de ${margin} mm neste passo.</div>`;
+    const rel = (r: RiskRow) => (r.status === 'no campo' ? (r.removedFrac >= (r.source === 'imagem' ? 0.5 : 0.95) ? 'ressecada' : 'no campo') : `a ${fmt(Math.max(0, r.signedMm), 1)} mm`);
+    return `<div class="or-risk"><b>Em risco neste passo (modelo):</b><ul>${show
+      .slice(0, 8)
+      .map((r) => `<li${r.critical ? ' class="crit"' : ''}>${r.critical ? '⚠ ' : ''}${esc(r.name)} — ${rel(r)} (±${fmt(r.sigmaMm, 0)} mm, P ${fmt(100 * r.pInField, 0)} %)</li>`)
+      .join('')}</ul></div>`;
   }
 
   private renderRisk(margin: number) {
@@ -390,7 +479,7 @@ export class ModelTool {
     try {
       const sp = this.d.analysis
         ? await this.d.analysis.run('modelSpaces', { model: this.lite() })
-        : (await import('../core/neckModelPlus')).fascialSpaces(this.model!, this.d.volume()!, this.d.labels()!, this.d.structs(), this.d.names(), this.d.midX());
+        : NP.fascialSpaces(this.model!, this.d.volume()!, this.d.labels()!, this.d.structs(), this.d.names(), this.d.midX());
       this.spaces = sp;
       const V = this.d.viewer;
       V.clearCustom('modelo:espaco:');
@@ -442,7 +531,7 @@ export class ModelTool {
       this.d.toast('Escolha a estrutura e ponha o cursor 2D na posição real.');
       return;
     }
-    const err = distanceToStructure(st, c);
+    const err = NP.distanceToStructure(st, c);
     const all = this.loadAcc();
     all.push({ t: Date.now(), id: st.id, name: st.name, kind: st.kind, source: st.source, errMm: Math.round(err * 10) / 10, sigmaMm: Math.round(st.sigmaMm * 10) / 10 });
     this.saveAcc(all);
@@ -452,12 +541,13 @@ export class ModelTool {
   }
 
   private renderAccuracy() {
+    if (!libsReady()) return void modelLibs().then(() => this.renderAccuracy());
     const all = this.loadAcc();
     if (!all.length) {
       $('md-acc-out').innerHTML = '<p class="small muted">Sem registos neste aparelho.</p>';
       return;
     }
-    const st = accuracyStats(all);
+    const st = NP.accuracyStats(all);
     $('md-acc-out').innerHTML = `<table class="tbl small"><tr><th>Estrutura</th><th>n</th><th>Erro médio</th><th>Mediana</th><th>Máx.</th><th>≤ 2σ</th><th>Fator σ</th></tr>${st
       .map((s) => `<tr${s.base === '*' ? ' style="font-weight:600"' : ''}><td>${esc(s.name)}</td><td>${s.n}</td><td>${fmt(s.meanMm, 1)} mm</td><td>${fmt(s.medianMm, 1)} mm</td><td>${fmt(s.maxMm, 1)} mm</td><td>${fmt(100 * s.within2s, 0)} %</td><td>${s.n >= 3 ? fmt(s.scale, 2) : '—'}</td></tr>`)
       .join('')}</table><p class="small muted">≤ 2σ deveria rondar 95 %. Fator σ &gt; 1: o modelo é otimista (incerteza real maior); &lt; 1: pessimista.</p>`;
@@ -488,7 +578,7 @@ export class ModelTool {
       this.d.toast(st ? 'Clique primeiro numa vista 2D.' : 'Peça uma pergunta.');
       return;
     }
-    const err = distanceToStructure(st, c);
+    const err = NP.distanceToStructure(st, c);
     const tol = st.sigmaMm + 5;
     const ok = err <= tol;
     const q = this.score;

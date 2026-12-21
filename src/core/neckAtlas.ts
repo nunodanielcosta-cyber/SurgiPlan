@@ -12,6 +12,7 @@
  * Coordenadas canónicas: LPS (x+ = esquerda do doente, y+ = posterior, z+ = cranial), origem no centro do
  * corpo do hioide, em mm.
  */
+import { ecaBranches, type BranchResult } from './vesselBranches';
 import type { MeshData } from './surfaceNets';
 import type { Vec3, Volume } from './volume';
 import { LABEL_AIR, LABEL_BONE, LABEL_NONE } from './labels';
@@ -1511,6 +1512,37 @@ export function buildNeckModel(inp: ModelInput): NeckModel {
         }
         st.tumorMinMm = Number.isFinite(m) ? m : null;
       }
+  // angio-TAC: ramos da carótida externa (tiroideia superior, tronco linguofacial) seguidos no lúmen com contraste
+  const branchRes = new Map<string, BranchResult>();
+  if (inp.hu) {
+    const ptsOf = (id: string) => structures.find((x) => x.id === id)?.pts ?? [];
+    for (const s of [-1, 1] as const) {
+      const S = sideKey(s);
+      const cca = ptsOf(`cca:${S}`), ica = ptsOf(`ica:${S}`), eca = ptsOf(`eca:${S}`);
+      if (cca.length < 2) continue;
+      const bz0 = Math.max(...cca.map((p) => p[2]));
+      try {
+        const r = ecaBranches({ hu: inp.hu, dims: inp.vol.dims, spacing: inp.vol.spacing, origin: inp.vol.origin }, s, inp.midX, { cca, ica, eca }, bz0);
+        branchRes.set(S, r);
+        // a tiroideia superior do modelo passa a nascer onde foi vista
+        const st = structures.find((x) => x.id === `sta:${S}`);
+        if (r.staPos && st?.pts?.length) {
+          const d: Vec3 = [r.staPos[0] - st.pts[0][0], r.staPos[1] - st.pts[0][1], r.staPos[2] - st.pts[0][2]];
+          st.pts = st.pts.map((p, i) => {
+            const w = 1 - i / Math.max(1, st.pts!.length - 1);
+            return [p[0] + w * d[0], p[1] + w * d[1], p[2] + w * d[2]] as Vec3;
+          });
+          st.source = 'relação';
+          st.sigma = st.sigma.map((g, i) => Math.min(g, 2 + i * 1.5));
+          st.sigmaMm = Math.max(...st.sigma);
+          st.note = `Origem vista na angio-TAC (${r.staOrigin}).`;
+        }
+      } catch {
+        /* sem decisão para este lado */
+      }
+    }
+  }
+
   // variantes (relatório)
   const variants: Variant[] = [];
   variants.push({
@@ -1522,8 +1554,9 @@ export function buildNeckModel(inp: ModelInput): NeckModel {
   });
   for (const s of [-1, 1] as const) {
     const S = sideKey(s);
-    const sep = imageCurves.has(`eca:${S}`) || (confirmed.has(`ica:${S}`) && confirmed.get(`ica:${S}`) !== confirmed.get(`cca:${S}`));
-    const bz = imageCurves.has(`eca:${S}`) && confirmed.get(`eca:${S}`) !== confirmed.get(`cca:${S}`) ? zRange(imageCurves.get(`eca:${S}`)!)[0]
+    const brR = branchRes.get(S), brZ = brR?.status === 'resolvida' && brR.bifZ !== undefined ? brR.bifZ - 3 : null;
+    const sep = brZ !== null || imageCurves.has(`eca:${S}`) || (confirmed.has(`ica:${S}`) && confirmed.get(`ica:${S}`) !== confirmed.get(`cca:${S}`));
+    const bz = brZ !== null ? brZ : imageCurves.has(`eca:${S}`) && confirmed.get(`eca:${S}`) !== confirmed.get(`cca:${S}`) ? zRange(imageCurves.get(`eca:${S}`)!)[0]
       : sep ? zRange(imageCurves.get(`ica:${S}`) ?? eff(`ica:${S}`))[0]
       : warp.apply(defsById.get(`cca:${S}`)!.tube!.pts.at(-1)!)[2];
     const hy = lm('Hy')[2], tn = lm('TN')[2];
@@ -1537,7 +1570,33 @@ export function buildNeckModel(inp: ModelInput): NeckModel {
       pos: at(`cca:${S}`, bz) ?? undefined,
     });
   }
-  variants.push({ id: 'linguofacial', name: 'Tronco linguofacial / origem da artéria tiroideia superior', status: 'indeterminada', detail: 'Não resolúvel com a segmentação atual (ramos < 3 mm). Tronco linguofacial em ≈ 20 %; artéria tiroideia superior a nascer da carótida comum em ≈ 15–20 %. Confirmar na angio-TAC.' });
+  {
+    const parts: string[] = [];
+    let anyDet = false, allNeg = true, pos: Vec3 | undefined;
+    for (const s of [-1, 1] as const) {
+      const r = branchRes.get(sideKey(s)), nm = s < 0 ? 'Direita' : 'Esquerda';
+      if (!r || r.status !== 'resolvida') {
+        allNeg = false;
+        parts.push(`${nm}: ${r?.reason ?? 'sem intensidades da TAC'}.`);
+        continue;
+      }
+      const lf = r.linguofacial === true ? 'tronco linguofacial' : r.linguofacial === false ? 'lingual e facial separadas' : 'lingual/facial não resolvidas';
+      const sta = r.staOrigin ? `tiroideia superior da ${r.staOrigin === 'bifurcação' ? 'bifurcação' : r.staOrigin}` : 'tiroideia superior não vista';
+      parts.push(`${nm} (lúmen ≈ ${r.lumenHU!.toFixed(0)} HU): ${sta}; ${lf}.`);
+      if (r.linguofacial === true || r.staOrigin === 'carótida comum') {
+        anyDet = true;
+        pos ??= r.linguofacial === true ? r.lfPos : r.staPos;
+      }
+      if (!(r.linguofacial === false && (r.staOrigin === 'carótida externa' || r.staOrigin === 'bifurcação'))) allNeg = false;
+    }
+    variants.push({
+      id: 'linguofacial', name: 'Tronco linguofacial / origem da artéria tiroideia superior',
+      status: anyDet ? 'detetada' : allNeg ? 'não detetada' : 'indeterminada',
+      detail: `${parts.join(' ')} Prevalências: tronco linguofacial ≈ 20 %; tiroideia superior da carótida comum ≈ 15–20 %.`,
+      implication: anyDet ? 'Laqueação da tiroideia superior junto da carótida comum/bifurcação (tiroidectomia, nível III); com tronco linguofacial, a laqueação do tronco desvasculariza língua e face — laquear distalmente à divisão.' : undefined,
+      pos,
+    });
+  }
 
   const missingKey = lms.filter((l) => !l.pos && ['Me', 'GoR', 'GoL', 'Hy', 'Cr'].includes(l.key)).map((l) => l.name);
   if (missingKey.length) warnings.push(`Marcos principais em falta (estimados pelo atlas): ${missingKey.join('; ')}.`);

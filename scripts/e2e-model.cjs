@@ -68,6 +68,24 @@ const check = (ok, msg) => { if (!ok) throw new Error('falhou: ' + msg); console
     await window.surgiplan.proceduresTool.thyroidectomy();
   });
   await idle();
+  // o modelo segue o plano: risco recalculado sem premir «Calcular», tiroide ressecada retirada do modelo
+  await page.waitForFunction(() => window.surgiplan.modelTool.risk !== null, null, { timeout: 30000 }).catch(() => {});
+  const follow = await page.evaluate(() => ({ risk: !!window.surgiplan.modelTool.risk, removed: [...window.surgiplan.modelTool.removed], partial: [...window.surgiplan.modelTool.partial], top: (window.surgiplan.modelTool.risk || []).filter((r) => r.removedFrac > 0.2).map((r) => r.id + ':' + r.removedFrac.toFixed(2)) }));
+  console.log('seguir o plano |', JSON.stringify(follow));
+  check(follow.risk && [...follow.removed, ...follow.partial].some((id) => /^thy:/.test(id)), 'risco automático após a operação e lobo da tiroide do modelo marcado como ressecado');
+  // modo bloco: estruturas em risco no passo
+  await page.evaluate(() => { document.body.classList.add('or-mode'); window.surgiplan.orTool.go(1); });
+  await page.waitForFunction(() => document.getElementById('or-risk').textContent.length > 0, null, { timeout: 30000 }).catch(() => {});
+  const orr = (await page.textContent('#or-risk')).replace(/\s+/g, ' ');
+  console.log('modo bloco |', orr.slice(0, 240));
+  check(/Em risco neste passo/.test(orr) && /recorrente/i.test(orr), 'modo bloco mostra o recorrente em risco no passo');
+  await page.evaluate(() => document.body.classList.remove('or-mode'));
+  // desfazer: o modelo volta (tiroide de novo desenhada)
+  await page.evaluate(() => window.surgiplan.undo());
+  await page.waitForFunction(() => window.surgiplan.modelTool.risk === null, null, { timeout: 30000 }).catch(() => {});
+  check(await page.evaluate(() => window.surgiplan.modelTool.removed.size === 0 && window.surgiplan.modelTool.partial.size === 0 && window.surgiplan.modelTool.risk === null), 'desfazer repõe o modelo');
+  await page.evaluate(() => window.surgiplan.redo());
+  await page.waitForFunction(() => window.surgiplan.modelTool.risk !== null, null, { timeout: 30000 }).catch(() => {});
   if (!(await page.isVisible('#md-risk'))) await page.click('.rail-btn[data-tab="modelo"]');
   await page.click('#md-risk'); await idle();
   const risk = await page.evaluate(() => window.surgiplan.modelTool.risk.filter((r) => r.status !== 'afastada').map((r) => `${r.name}:${r.status}:${Math.round(r.pInField * 100)}`));

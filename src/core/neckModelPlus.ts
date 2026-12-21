@@ -77,6 +77,8 @@ export interface RiskRow {
   signedMm: number;
   /** fração da estrutura dentro do campo */
   insideFrac: number;
+  /** fração considerada ressecada: eixo dentro do campo (tubos/pontos) ou superfície dentro/no limite do campo (malhas) */
+  removedFrac: number;
   /** probabilidade aproximada de a estrutura real estar no campo (incerteza gaussiana) */
   pInField: number;
   status: 'no campo' | 'junto' | 'afastada';
@@ -92,10 +94,19 @@ export function structuresAtRisk(model: Pick<NeckModel, 'structures'>, g: Geo, r
   if (!vox.length) return [];
   const bIdx = new PointIndex(boundary(g as Volume, vox).map((i) => posOf(g, i)), 6);
   const rows: RiskRow[] = [];
+  // fração do volume da estrutura (rasterizada) que cai no campo; só para as que tocam o campo
+  const volRemoved = (st: ModelStructure): number | null => {
+    const v = modelStructureVoxels(g, st);
+    if (!v.length) return null;
+    let n = 0;
+    for (const i of v) if (removed[i]) n++;
+    return n / v.length;
+  };
   for (const st of model.structures) {
     const S = samplesOf(st);
     if (!S.length) continue;
-    let sd = Infinity, inside = 0;
+    let sd = Infinity, inside = 0, covered = 0;
+    const tol = Math.max(...g.spacing) * 2; // malhas suavizadas/decimadas ficam até ~2 voxels fora do limite
     for (const { p, r } of S) {
       const id = idxOf(g, p);
       const isIn = id >= 0 && removed[id] === 1;
@@ -103,13 +114,14 @@ export function structuresAtRisk(model: Pick<NeckModel, 'structures'>, g: Geo, r
       const dB = n ? n.d : maxMm + 10;
       const v = isIn ? -dB - r : dB - r;
       if (isIn) inside++;
+      if (isIn || dB <= tol) covered++;
       sd = Math.min(sd, v);
     }
     if (sd > maxMm) continue;
     const sigma = Math.max(0.5, st.sigmaMm);
     rows.push({
       id: st.id, name: st.name, kind: st.kind, critical: st.critical, source: st.source, sigmaMm: st.sigmaMm,
-      signedMm: sd, insideFrac: inside / S.length, pInField: normalCdf(-sd / sigma),
+      signedMm: sd, insideFrac: inside / S.length, removedFrac: sd > 0 ? 0 : volRemoved(st) ?? (st.mesh ? covered : inside) / S.length, pInField: normalCdf(-sd / sigma),
       status: sd <= 0 ? 'no campo' : sd < marginMm ? 'junto' : 'afastada',
     });
   }

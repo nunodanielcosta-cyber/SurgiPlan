@@ -182,6 +182,10 @@ body.or-mode #or-bar, body.patient-mode #pv-bar, body.ar-mode #ar-bar { display:
 #or-bar .or-head { display: flex; justify-content: space-between; align-items: center; gap: 8px; margin-bottom: 10px; }
 #or-bar .btn { font-size: 16px; padding: 8px 12px; margin-left: 4px; }
 #or-text { font-size: 22px; line-height: 1.35; margin-bottom: 14px; }
+#or-risk .or-risk { font-size: 17px; line-height: 1.35; margin: -6px 0 12px; padding: 8px 10px; border-radius: 8px; background: rgba(255, 170, 60, 0.12); border-left: 4px solid #f0a030; }
+#or-risk .or-risk.ok { background: rgba(80, 200, 120, 0.1); border-left-color: #4caf50; }
+#or-risk ul { margin: 4px 0 0 18px; padding: 0; }
+#or-risk li.crit { font-weight: 600; }
 #or-list { font-size: 14px; color: var(--muted); padding-left: 20px; }
 #or-list li.done { color: var(--ok); }
 #or-list li.next { color: var(--text); font-weight: 600; }

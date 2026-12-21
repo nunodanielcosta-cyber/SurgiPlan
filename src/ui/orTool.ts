@@ -28,6 +28,8 @@ export interface OrDeps {
   patientName: () => string;
   toast: (m: string, ok?: boolean) => void;
   redraw: () => void;
+  /** estruturas do modelo anatómico em risco no passo k (1…n), em HTML; '' sem modelo */
+  stepRisk?: (k: number) => Promise<string>;
 }
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
@@ -78,6 +80,7 @@ export class OrTool {
   private videoPts: [number, number][] = [];
   private picking = false;
   private entryCount = 0;
+  private riskSeq = 0;
 
   constructor(private d: OrDeps) {
     $('or-start').onclick = () => this.enterOR();
@@ -156,6 +159,11 @@ export class OrTool {
     if (document.body.classList.contains('or-mode')) {
       $('or-count').textContent = `Passo ${k} de ${n}`;
       $('or-text').innerHTML = k === 0 ? '<b>Antes da cirurgia.</b> Use → / PageDown (pedal ou apresentador) para avançar.' : steps[k - 1].text;
+      const seq = ++this.riskSeq;
+      $('or-risk').innerHTML = '';
+      this.d.stepRisk?.(k).then((h) => {
+        if (seq === this.riskSeq) $('or-risk').innerHTML = h;
+      }).catch(() => {});
       $('or-list').innerHTML = steps.map((s, i) => `<li class="${i < k ? 'done' : i === k ? 'next' : ''}">${strip(s.text).slice(0, 90)}</li>`).join('') + this.d.notes().map((x) => `<li class="note">${strip(x).slice(0, 90)}</li>`).join('');
     }
     if (document.body.classList.contains('patient-mode')) {

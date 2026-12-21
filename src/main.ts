@@ -600,6 +600,7 @@ const orTool = new OrTool({
   patientName: () => (state.refs?.study.patientName ?? '').replace(/\^/g, ' '),
   toast: (m, ok) => toast(m, ok),
   redraw: () => drawOverlay(),
+  stepRisk: (k) => modelTool.stepRiskHtml(k > 0 ? (state.history[k - 1]?.diff ?? null) : null),
 });
 $('nav-lm').onclick = () => {
   setMode('landmark');
@@ -2220,6 +2221,8 @@ function afterEdit(diff: Diff) {
     for (const i of diff.indices) if (state.structs[i]) touched.add(state.structs[i]);
     if (touched.size) remeshStructs([...touched]);
   }
+  // o modelo anatómico segue o plano (risco recalculado, estruturas ressecadas retiradas)
+  modelTool.planChanged();
 }
 
 function undo() {
@@ -2693,7 +2696,7 @@ renderLog();
 setMode('navigate');
 
 // API mínima para testes automáticos
-(window as any).surgiplan = { aiTool, state, viewer, loadPhantom, applyTool, setMode, undo, raymarch, editCtx, slicePick, flapTool, fibulaTool, oncologyTool, addStructure, reconTool, orTool, fusionTool, mirrorTool, implantTool, panoTool, postopTool, compareTool, voice, mandibleTool, buildPlan, openPlan, checklistTool, palette, larynxTool, regionsTool, qualityTool, headNeckTool, headNeck4Tool, analysis, proceduresTool, modelTool };
+(window as any).surgiplan = { aiTool, state, viewer, loadPhantom, applyTool, setMode, undo, redo, raymarch, editCtx, slicePick, flapTool, fibulaTool, oncologyTool, addStructure, reconTool, orTool, fusionTool, mirrorTool, implantTool, panoTool, postopTool, compareTool, voice, mandibleTool, buildPlan, openPlan, checklistTool, palette, larynxTool, regionsTool, qualityTool, headNeckTool, headNeck4Tool, analysis, proceduresTool, modelTool };
 
 // arranque automático com o fantoma (?demo)
 if (new URLSearchParams(location.search).has('demo')) loadPhantom().catch((e) => toast(e.message));

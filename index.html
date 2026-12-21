@@ -747,6 +747,7 @@
           <details class="ai" id="md-risk-box"><summary>Estruturas em risco no plano</summary>
             <p class="small muted">Cruza as ressecções e esvaziamentos simulados (histórico ativo) com o modelo: o que fica dentro do campo ou a menos da margem, com a probabilidade de a estrutura real lá estar, dada a incerteza.</p>
             <div class="row"><label>Margem (mm) <input type="number" id="md-risk-margin" value="5" min="0" max="30" step="1" style="width:5em" /></label><button class="btn" id="md-risk">Calcular</button></div>
+            <label class="small"><input type="checkbox" id="md-follow" checked /> Seguir o plano: recalcular o risco e retirar do modelo as estruturas ressecadas a cada operação (e ao desfazer)</label>
             <div id="md-risk-out"></div>
           </details>
           <details class="ai" id="md-lv-box"><summary>Níveis ganglionares I–VII em 3D</summary>
@@ -1195,6 +1196,7 @@
           <div class="or-head"><b id="or-count"></b><span><button class="btn" id="or-prev">◀ Anterior</button><button class="btn primary" id="or-next">Seguinte ▶</button><button class="btn" id="or-voice" title="Comandos de voz">🎤 Voz</button><button class="btn" id="or-exit">Sair</button></span></div>
           <div id="voice-ind" class="hidden"><span class="dot"></span><span id="voice-heard">A ouvir…</span></div>
           <div id="or-text"></div>
+          <div id="or-risk"></div>
           <ol id="or-list"></ol>
         </div>
         <div id="pv-bar" class="mode-bar">

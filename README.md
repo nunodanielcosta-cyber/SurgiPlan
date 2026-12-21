@@ -370,7 +370,12 @@ Acrescentos do «Modelo» (`src/core/neckModelPlus.ts`, variantes e marcos sem I
 - **Variantes** — artéria subclávia direita aberrante (vaso com contraste retroesofágico junto à linha média, abaixo
   da cricoide) → laríngeo inferior direito **não recorrente** desenhado a partir do vago ao nível da laringe (também
   forçável à mão); altura da bifurcação carotídea em relação ao hioide (medida se a carótida interna/externa estiver
-  segmentada); tronco linguofacial e origem da tiroideia superior indicados como não avaliáveis.
+  segmentada); **tronco linguofacial e origem da tiroideia superior** em angio-TAC (`src/core/vesselBranches.ts`):
+  o lúmen da carótida com contraste é seguido sem IA a partir do eixo previsto, a bifurcação é medida onde o lúmen se
+  divide, e os ramos anteriores que saem do eixo são agrupados e prolongados até ele (origem): a descer para a tiroide
+  = tiroideia superior (da comum, da bifurcação ou da externa — o modelo passa a desenhá-la a partir dessa origem); a
+  subir da externa = lingual e facial (separadas, ou num tronco comum). Só decide com lúmen ≥ 250 HU (fase arterial);
+  em fase venosa ou sem contraste fica «indeterminada» com a razão.
 - **Estruturas em risco no plano** — as ressecções/esvaziamentos simulados ativos são cruzados com o modelo: distância
   com sinal ao campo, fração dentro e P(no campo) ≈ Φ(−d/σ); vai para o registo do plano e o relatório (consentimento).
 - **Níveis ganglionares em 3D** — o mapa de níveis usa as estruturas do modelo quando a IA não segmentou o hioide,
@@ -382,6 +387,32 @@ Acrescentos do «Modelo» (`src/core/neckModelPlus.ts`, variantes e marcos sem I
   exportável em CSV e aplicável à incerteza (calibração local, ≥ 3 registos).
 - **Exportação glTF** (`.glb`, com cores; opcionalmente com o osso), **secção no relatório do plano**, cálculo no
   **processo em segundo plano** e **modo de estudo** («onde está o nervo X?», corrigido pelo modelo).
+- **O modelo segue o plano** — com «Seguir o plano» ligado, cada operação (e cada desfazer/refazer) recalcula o risco
+  em segundo plano, sem premir «Calcular»: as estruturas ressecadas (≥ 95 % no campo) saem do 3D e ficam marcadas
+  «ressecada no plano», as parcialmente no campo ficam translúcidas, e o registo do plano diz o que mudou.
+- **Modo bloco** — em cada passo, a lista das estruturas do modelo em risco **nesse passo** (só a operação do passo),
+  com a distância, a incerteza (±σ) e P(no campo); a estrutura crítica mais próxima é destacada no 3D.
+- O atlas e as análises do modelo são carregados só quando a etapa «Modelo» é usada (chunk à parte, ~44 KB).
+
+#### Validação em TAC reais (sem IA)
+
+Duas TAC cervicais públicas (TCIA, anonimizadas com a face apagada) foram usadas para afinar e medir os marcos sem IA
+e a posição da carótida do modelo contra o lúmen com contraste (teste opcional
+`SURGIPLAN_HN_DICOM=dir1,dir2 npx vitest run tests/calibration-real.test.ts -t pescoço`):
+
+| TAC | Marcos encontrados | Erro LOO dos marcos | Carótida comum: erro mediano (dta / esq) | σ do modelo |
+|---|---|---|---|---|
+| 1 (pescoço em flexão, 1,3 mm) | 15 | 18 mm | 11 / 10 mm | 10 mm |
+| 2 (ombros altos, pescoço curto, 1,2 mm) | 11 | 29 mm | 16 / 19 mm | 15 mm |
+
+O que foi preciso para TAC reais: deteção da face apagada (o mento só é usado se não estiver junto dela; o hioide é
+procurado de forma independente), face anterior das vértebras pelo critério corpo + canal + lâmina (o osso esponjoso
+fica abaixo do limiar «osso»), pele lateral no terço anterior (nunca nos ombros), traqueia seguida a partir de várias
+sementes (TAC que acabam na carina) e a pesquisa da subclávia aberrante só com componentes compactas que não tocam
+osso cortical. **Incerteza calibrada**: sem vasos da imagem, o erro real da carótida ficou ≈ 0,45 × o erro LOO dos
+marcos acima do termo do atlas, pelo que a incerteza das estruturas do atlas é somada em quadratura com esse termo
+(`CALIB_LOO_K`); o teste verifica que o erro mediano medido fica abaixo de 1,5 σ. Com a IA (vasos segmentados como
+âncoras) o erro é muito menor; n = 2 é pouco — o registo de exatidão serve para continuar a calibrar localmente.
 
 ### Reconstrução
 
@@ -576,6 +607,8 @@ que um corte expõe sempre os planos reais da imagem do doente.
   serve para **comparar desenhos**, não para prever necrose. Faltam retalhos regionais grandes (ex.: cervicofacial).
 - Modelo anatómico: o atlas é uma referência média construída a partir de relações anatómicas descritas (não de um
   doente real); as variantes (recorrente não recorrente, trajeto do marginal, paratiroides inferiores) não são
-  previstas. Sem estruturas segmentadas a ancorá-lo a incerteza é grande. Falta validação em TAC reais com estruturas
-  anotadas (erro em mm por estrutura).
+  previstas. Sem estruturas segmentadas a ancorá-lo a incerteza é grande (10–20 mm na carótida em 2 TAC reais sem IA).
+  A validação real cobre só a carótida (visível com contraste) e 2 doentes; os nervos não são visíveis na TAC e o seu
+  erro real só pode vir do registo de exatidão intraoperatório. Os ramos da carótida externa precisam de angio-TAC em
+  fase arterial e de cortes finos (≤ 1 mm); não foi possível testá-los em angio-TAC real (só em fantoma).
 - Tampas dos cortes: não aparecem no modo cinemático (path tracing), que já mostra o volume cortado cheio.

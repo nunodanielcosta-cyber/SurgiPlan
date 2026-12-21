@@ -97,6 +97,7 @@ describe.skipIf(!HN)('calibração: modelo do pescoço em TAC reais', () => {
       console.log(`TAC ${n + 1}: ${vol.dims.join('×')} ${vol.spacing.map((x) => x.toFixed(2)).join('×')} midX ${midX.toFixed(0)}`);
       console.log(m.landmarks.map((l) => `${l.key}:${l.pos ? l.pos.map((x) => x.toFixed(0)).join(',') : '—'}${l.looMm !== undefined ? '(' + l.looMm.toFixed(0) + ')' : ''} ${l.how ?? ''}`).join('\n'));
       console.log('variantes', m.variants.map((v) => `${v.id}:${v.status}`).join(' '), '| LOO', m.looMeanMm?.toFixed(1));
+      console.log('linguofacial:', m.variants.find((v) => v.id === 'linguofacial')?.detail, '| bif', m.variants.filter((v) => v.id.startsWith('bif')).map((v) => v.detail + JSON.stringify(v.pos?.map(Math.round))).join(' '), '| sta', JSON.stringify(m.structures.find((x) => x.id === 'sta:R')?.pts?.[0]?.map(Math.round)));
       for (const side of ['R', 'L'] as const) {
         const e = err?.[side], sg = m.structures.find((st) => st.id === `cca:${side}`)?.sigmaMm;
         if (e && sg) console.log(`incerteza cca:${side}: σ ${sg.toFixed(1)} mm vs erro mediano ${e.medianMm.toFixed(1)} mm`);
@@ -122,6 +123,8 @@ describe.skipIf(!HN)('calibração: modelo do pescoço em TAC reais', () => {
           landmarks: m.landmarks.filter((l) => l.pos).map((l) => ({ key: l.key, p: l.pos })),
           axHy: L('Hy') ? { z: L('Hy')![2], d: ax(L('Hy')![2]) } : null,
           axCr: L('Cr') ? { z: L('Cr')![2] - 15, d: ax(L('Cr')![2] - 15) } : null,
+          axBa: (() => { const p = m.variants.find((v) => v.id === 'bif:R')?.pos; return p ? { z: p[2] + 8, d: ax(p[2] + 8), p: [p[0], p[1], p[2] + 8] } : null; })(),
+          axBb: (() => { const p = m.variants.find((v) => v.id === 'bif:R')?.pos; return p ? { z: p[2] - 6, d: ax(p[2] - 6), p: [p[0], p[1], p[2] - 6] } : null; })(),
           axLu: (() => { const p = (m.variants.find((v) => v.id === 'lusoria') as { pos?: number[] })?.pos; return p ? { z: p[2], d: ax(p[2]), p } : null; })(),
           sag,
           lines: Object.fromEntries(['cca:R', 'cca:L', 'ijv:R', 'ijv:L', 'vagus:R', 'vagus:L', 'rln:R', 'rln:L', 'thy:R', 'thy:L'].map((id) => [id, pick(id)])),

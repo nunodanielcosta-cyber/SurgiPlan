@@ -2,7 +2,7 @@
  * Cliente do processo de análises. Envia o volume só quando muda (identidade do objeto), copia as
  * etiquetas e estruturas (mudam com as edições) e cai para o processo principal se não houver workers.
  */
-import { ANALYSIS_TASKS, type AnalysisArgs, type AnalysisContext, type AnalysisName, type AnalysisResult } from './analysisTasks';
+import type { AnalysisArgs, AnalysisContext, AnalysisName, AnalysisResult } from './analysisTasks';
 import type { AnalysisRequest } from './analysis.worker';
 import type { Volume } from '../core/volume';
 
@@ -64,7 +64,9 @@ export class AnalysisClient {
     }
   }
 
-  private local<K extends AnalysisName>(name: K, args: AnalysisArgs<K>): AnalysisResult<K> {
+  /** sem workers: as tarefas (e os módulos pesados de que dependem) só são carregadas quando precisas */
+  private async local<K extends AnalysisName>(name: K, args: AnalysisArgs<K>): Promise<AnalysisResult<K>> {
+    const { ANALYSIS_TASKS } = await import('./analysisTasks');
     const vol = this.src.volume(), labels = this.src.labels();
     if (!vol || !labels) throw new Error('Abra um exame e segmente os tecidos primeiro.');
     const c: AnalysisContext = { vol, labels, structs: this.src.structs(), depth: this.src.depth(), names: this.src.names(), midX: this.src.midX(), post: this.src.post?.() ?? null };
