@@ -38,3 +38,29 @@ Resultados:
 Próximo passo (iteração 2): passar a projeção para o processo de malhas (hoje corre no processo principal,
 0,2–0,3 s por malha) e aplicá-la também às estruturas com contraste (vasos) com limiar próprio; depois considerar
 malha a meia resolução de voxel nas zonas finas (órbita, septo) e suavização que preserva arestas (cortes ósseos).
+
+## Iteração 2 — sub-voxel no processo de malhas + vasos com limiar próprio (2026-12-21)
+
+Estado anterior: a projeção corria no processo principal (0,2–0,3 s por malha, a interface parava) e só no osso e
+no corpo; os vasos segmentados pela IA ficavam com a fronteira da segmentação (tipicamente 1 voxel larga).
+
+Feito:
+1. As intensidades da TAC vão **uma vez por volume** para o processo de malhas (guardadas lá); a projeção corre
+   depois de gerar as malhas, também no caminho multi-núcleo. Se o processo não as tiver (reiniciado), a app ajusta
+   no processo principal e reenvia-as no pedido seguinte.
+2. **Vasos** (artérias, veias, carótidas, jugulares, aorta, subclávias, vertebrais): limiar próprio = ponto médio
+   entre a média dentro do vaso (sem a orla) e numa casca de 1–2 voxels à volta (`contrastIso`); só com contraste
+   ≥ 100 HU — sem contraste fica a fronteira da segmentação.
+3. Painel de desempenho mostra, por malha, vértices ajustados, desvio médio e limiar usado.
+
+Resultados:
+
+| Caso | Antes | Depois |
+|---|---|---|
+| Vaso Ø 6 mm a 350 HU, segmentação 1 voxel larga | raio 3,98 mm | 3,06 mm (real 3,0); limiar automático 176 HU |
+| Fantoma da app (browser) | — | osso 99 % dos vértices (0,38 mm), corpo 93 % (0,13 mm), carótidas/jugulares 94–95 % (limiar 55–74 HU) |
+| Processo principal durante as malhas | +0,2–0,3 s por malha | 0 (tudo no processo de malhas) |
+
+Próximo passo (iteração 3): suavização que preserva arestas nos cortes ósseos (osteotomias planeadas ficam
+arredondadas pelo desfoque) — detetar as faces de corte das edições e não as desfocar; depois resolução de malha
+a meio voxel em zonas finas.

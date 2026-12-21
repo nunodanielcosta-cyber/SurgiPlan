@@ -1258,15 +1258,17 @@ async function remesh(ids: Iterable<number>) {
         {
           type: 'mesh', kind: 'tissue', labels, dims: vol.dims, spacing: vol.spacing, origin: vol.origin, ids: list, smoothing,
           structs, visibleStructs: state.structDefs.filter((d) => d.visible).map((d) => d.id),
+          refine: refineReq(vol, tissueIso()),
         },
-        structs ? [labels.buffer, structs.buffer] : [labels.buffer],
+        withHu(structs ? [labels.buffer, structs.buffer] : [labels.buffer]),
         'A gerar malhas 3D…',
       );
       if (vol !== state.volume) break;
       if (r.meshes.some((m) => m.id === LABEL_SKIN)) flapTool.invalidate();
       for (const m of r.meshes) {
         const def = state.defs.find((d) => d.id === m.id)!;
-        viewer.setMesh(def, subVoxel(m.id, m.mesh, vol), m.vertexLabels);
+        viewer.setMesh(def, r.refined === false ? subVoxel(m.id, m.mesh, vol) : m.mesh, m.vertexLabels);
+        if (m.subvox) noteSubVox(m.id, m.subvox);
       }
     }
   } catch (e) {
@@ -1280,16 +1282,50 @@ async function remesh(ids: Iterable<number>) {
  * Detalhe sub-voxel (TAC): o osso e a superfície do corpo passam para a fronteira de intensidade
  * (limiares da segmentação). Paredes de ressecções simuladas não têm cruzamento e ficam onde estão.
  */
-const lastSubVox = new Map<number, { moved: number; total: number; meanShiftMm: number }>();
+const lastSubVox = new Map<number, { iso?: number; moved: number; total: number; meanShiftMm: number }>();
+const subVoxOn = (vol: Volume) => vol.modality === 'CT' && !!($('p-subvox') as HTMLInputElement | null)?.checked;
+/** limiares da segmentação para o osso e a superfície do corpo */
+function tissueIso(): Record<number, number> {
+  const p = state.params, o: Record<number, number> = {};
+  if (p && Number.isFinite(p.boneThreshold)) o[LABEL_BONE] = p.boneThreshold;
+  if (p && Number.isFinite(p.bodyThreshold)) o[LABEL_SKIN] = p.bodyThreshold;
+  return o;
+}
+/** estruturas vasculares (limiar automático pelo contraste) */
+function vesselIds(ids: number[]): number[] {
+  return ids.filter((id) => /art[eé]ri|veia|car[oó]tid|jugular|aorta|subcl[aá]v|vertebral|tronco braquio/i.test(state.structDefs.find((d) => d.id === id)?.name ?? ''));
+}
+// as intensidades vão para o processo de malhas uma vez por volume
+const huKeys = new WeakMap<Volume, number>();
+let huSentKey = -1, huNext = 1, huPending: Float32Array | null = null;
+function refineReq(vol: Volume, iso?: Record<number, number>, auto?: number[]) {
+  if (!subVoxOn(vol) || (!iso && !auto?.length)) return undefined;
+  let key = huKeys.get(vol);
+  if (!key) huKeys.set(vol, (key = huNext++));
+  huPending = null;
+  if (key !== huSentKey) {
+    huPending = vol.data.slice();
+    huSentKey = key;
+  }
+  return { key, hu: huPending ?? undefined, iso, auto };
+}
+function withHu(t: Transferable[]): Transferable[] {
+  const h = huPending;
+  huPending = null;
+  return h ? [...t, h.buffer] : t;
+}
+function noteSubVox(id: number, st: { iso?: number; moved: number; total: number; meanShiftMm: number }) {
+  lastSubVox.set(id, st);
+  const name = id === LABEL_BONE ? 'osso' : id === LABEL_SKIN ? 'corpo' : id >= 1000 ? state.structDefs.find((d) => d.id === id - 1000)?.name ?? 'estrutura' : 'tecido';
+  recordTime('subvox', 0, `${name}: ${st.moved}/${st.total} vértices, desvio médio ${st.meanShiftMm.toFixed(2)} mm${st.iso !== undefined ? `, limiar ${st.iso.toFixed(0)} HU` : ''}`);
+}
+/** recurso: sem intensidades no processo de malhas (p. ex. reiniciado), ajusta aqui */
 function subVoxel(id: number, mesh: MeshData, vol: Volume): MeshData {
-  if (vol.modality !== 'CT' || !($('p-subvox') as HTMLInputElement | null)?.checked || !mesh.positions.length) return mesh;
-  const p = state.params;
-  const iso = id === LABEL_BONE ? p?.boneThreshold : id === LABEL_SKIN ? p?.bodyThreshold : undefined;
-  if (iso === undefined || !Number.isFinite(iso)) return mesh;
-  const t0 = performance.now();
+  const iso = tissueIso()[id];
+  if (!subVoxOn(vol) || iso === undefined || !mesh.positions.length) return mesh;
+  huSentKey = -1; // reenviar no próximo pedido
   const r = refineToIso(mesh, vol, { iso });
-  recordTime('subvox', performance.now() - t0, `${id === LABEL_BONE ? 'osso' : 'corpo'}: ${r.stats.moved}/${r.stats.total} vértices, desvio médio ${r.stats.meanShiftMm.toFixed(2)} mm`);
-  lastSubVox.set(id, r.stats);
+  noteSubVox(id, { iso, ...r.stats });
   return r.mesh;
 }
 
@@ -1302,14 +1338,15 @@ async function remeshStructs(ids: number[]) {
   const smoothing = Math.max(0.6, (Number(($('p-smooth') as HTMLInputElement).value) || 0) * 0.8);
   try {
     const r = await call<'meshes'>(
-      { type: 'mesh', kind: 'struct', labels: structs, tissue, dims: vol.dims, spacing: vol.spacing, origin: vol.origin, ids, smoothing },
-      tissue ? [structs.buffer, tissue.buffer] : [structs.buffer],
+      { type: 'mesh', kind: 'struct', labels: structs, tissue, dims: vol.dims, spacing: vol.spacing, origin: vol.origin, ids, smoothing, refine: refineReq(vol, undefined, vesselIds(ids)) },
+      withHu(tissue ? [structs.buffer, tissue.buffer] : [structs.buffer]),
       'A gerar malhas das estruturas…',
     );
     if (vol !== state.volume) return;
     for (const m of r.meshes) {
       const def = state.structDefs.find((d) => d.id === m.id);
       if (def) viewer.setMesh(structMeshDef(def), m.mesh);
+      if (m.subvox) noteSubVox(m.id + 1000, m.subvox);
     }
   } catch (e) {
     toast(`Erro ao gerar estruturas: ${(e as Error).message}`);
@@ -2493,7 +2530,10 @@ $('btn-phantom').onclick = () => loadPhantom().catch((e) => toast(e.message));
 };
 $('btn-segment').onclick = () => runSegmentation();
 ($('p-smooth') as HTMLInputElement).onchange = () => remesh(state.defs.map((d) => d.id));
-($('p-subvox') as HTMLInputElement).onchange = () => remesh([LABEL_BONE, LABEL_SKIN]);
+($('p-subvox') as HTMLInputElement).onchange = () => {
+  remesh([LABEL_BONE, LABEL_SKIN]);
+  void remeshStructs(vesselIds(state.structDefs.map((d) => d.id)));
+};
 $('btn-stl-all').onclick = () => downloadSTL(state.defs.filter((d) => d.visible).map((d) => d.id), 'modelo');
 $('btn-shot').onclick = () => {
   const a = document.createElement('a');

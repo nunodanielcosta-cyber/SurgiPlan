@@ -123,3 +123,50 @@ export function refineToIso(m: MeshData, g: RefineGrid, opt: RefineOptions): { m
   }
   return { mesh: { positions: out, normals: computeNormals(out, I), indices: I }, stats: { moved, total: nv, meanShiftMm: moved ? sum / moved : 0 } };
 }
+
+/**
+ * Limiar próprio de uma estrutura com contraste (vasos): média da intensidade dentro da estrutura (sem a orla de
+ * 1 voxel) e numa casca de 1–2 voxels à volta; o limiar é o ponto médio. null se o contraste for < 100 HU
+ * (sem contraste, a fronteira da segmentação é a melhor estimativa).
+ */
+export function contrastIso(data: ArrayLike<number>, labels: Uint8Array, dims: Dims, id: number): number | null {
+  const [nx, ny, nz] = dims, sxy = nx * ny;
+  let i0 = nx, i1 = -1, j0 = ny, j1 = -1, k0 = nz, k1 = -1;
+  for (let k = 0; k < nz; k++)
+    for (let j = 0; j < ny; j++)
+      for (let i = 0, b = nx * (j + ny * k); i < nx; i++)
+        if (labels[b + i] === id) {
+          if (i < i0) i0 = i;
+          if (i > i1) i1 = i;
+          if (j < j0) j0 = j;
+          if (j > j1) j1 = j;
+          if (k < k0) k0 = k;
+          if (k > k1) k1 = k;
+        }
+  if (i1 < 0) return null;
+  let sIn = 0, nIn = 0, sOut = 0, nOut = 0;
+  const N6 = [1, -1, nx, -nx, sxy, -sxy];
+  for (let k = Math.max(1, k0 - 2); k <= Math.min(nz - 2, k1 + 2); k++)
+    for (let j = Math.max(1, j0 - 2); j <= Math.min(ny - 2, j1 + 2); j++)
+      for (let i = Math.max(1, i0 - 2); i <= Math.min(nx - 2, i1 + 2); i++) {
+        const q = i + nx * j + sxy * k;
+        const inside = labels[q] === id;
+        let nearIn = 0;
+        for (const d of N6) if (labels[q + d] === id) nearIn++;
+        if (inside && nearIn === 6) {
+          sIn += data[q];
+          nIn++;
+        } else if (!inside) {
+          // casca: a 1–2 voxels da estrutura
+          let near = nearIn > 0;
+          if (!near) for (const d of N6) if (labels[q + 2 * d] === id) near = true;
+          if (near) {
+            sOut += data[q];
+            nOut++;
+          }
+        }
+      }
+  if (nIn < 10 || nOut < 10) return null;
+  const a = sIn / nIn, b = sOut / nOut;
+  return Math.abs(a - b) >= 100 ? (a + b) / 2 : null;
+}

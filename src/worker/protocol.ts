@@ -23,6 +23,11 @@ export type WorkerRequest =
       visibleStructs?: number[];
       /** para estruturas: volume de tecidos (voxels removidos não contam) */
       tissue?: Uint8Array;
+      /**
+       * detalhe sub-voxel: limiar por id (tecidos) e ids com limiar automático por contraste (vasos).
+       * As intensidades vão só uma vez por volume (key); o processo guarda-as.
+       */
+      refine?: { key: number; hu?: Float32Array; iso?: Record<number, number>; auto?: number[] };
     } & Grid)
   | ({
       id: number;
@@ -69,7 +74,7 @@ export type WorkerResponse =
     }
   | { id: number; type: 'config'; threads: number; shared: boolean }
   | { id: number; type: 'segmented'; labels: Uint8Array; depth: Uint16Array }
-  | { id: number; type: 'meshes'; kind: 'tissue' | 'struct'; meshes: { id: number; mesh: MeshData; vertexLabels?: Uint8Array }[] }
+  | { id: number; type: 'meshes'; kind: 'tissue' | 'struct'; meshes: { id: number; mesh: MeshData; vertexLabels?: Uint8Array; subvox?: { iso: number; moved: number; total: number; meanShiftMm: number } }[]; refined?: boolean }
   | { id: number; type: 'nifti'; structs: Uint8Array; added: { id: number; rawName: string; voxels: number }[]; skipped: string[] }
   | { id: number; type: 'critdist'; dist: Float32Array; nearest: Uint8Array }
   | {

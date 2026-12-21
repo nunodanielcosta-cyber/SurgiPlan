@@ -5,6 +5,8 @@ import { buildVolumeFromSlices, makeSeriesSampler, parseDicomFile, seriesRefs, s
 import { makeModelGrid, sampleToGrid, volumeSampler } from '../ai/preprocess';
 import { normalize } from '../ai/sliding';
 import { meshBody, meshLabel } from '../core/meshing';
+import { contrastIso, refineToIso } from '../core/meshRefine';
+import type { MeshData } from '../core/surfaceNets';
 import { LABEL_SKIN } from '../core/labels';
 import { makePhantomWithStructures } from '../core/phantom';
 import { criticalDistance, readNiftiToGrid } from '../core/structures';
@@ -34,6 +36,8 @@ let seriesSlices: DicomSlice[] | null = null;
 let secVol: Volume | null = null;
 /** TAC pós-operatória (controlo de qualidade), independente da 2.ª série da fusão */
 let postVol: Volume | null = null;
+/** intensidades do volume atual, para o detalhe sub-voxel das malhas (enviadas uma vez por volume) */
+let huCache: { key: number; data: Float32Array } | null = null;
 /** campo do registo deformável da 2.ª série (fusão) */
 let secField: import('../core/deformable').DeformField | null = null;
 let doses: RTDose[] = [];
@@ -124,34 +128,42 @@ ctx.onmessage = async (ev: MessageEvent<WorkerRequest>) => {
       }
       case 'mesh': {
         const p = getPool();
+        if (req.refine?.hu) huCache = { key: req.refine.key, data: req.refine.hu };
+        let meshes: { id: number; mesh: MeshData; vertexLabels?: Uint8Array; subvox?: { iso: number; moved: number; total: number; meanShiftMm: number } }[];
         if (p && req.ids.length > 1) {
           progress(`A gerar ${req.ids.length} malhas 3D em ${Math.min(p.size, req.ids.length)} núcleos…`);
-          const { id: _id, type: _t, ids, ...base } = req;
-          const meshes = await p.meshes(base, ids, req.kind === 'tissue' ? [LABEL_SKIN] : []);
-          const transfer: Transferable[] = [];
-          for (const m of meshes) {
-            transfer.push(m.mesh.positions.buffer, m.mesh.normals.buffer, m.mesh.indices.buffer);
-            if (m.vertexLabels) transfer.push(m.vertexLabels.buffer);
-          }
-          post({ id: req.id, type: 'meshes', kind: req.kind, meshes }, transfer);
-          break;
+          const { id: _id, type: _t, ids, refine: _r, ...base } = req;
+          meshes = await p.meshes(base, ids, req.kind === 'tissue' ? [LABEL_SKIN] : []);
+        } else {
+          const visible = new Set(req.visibleStructs ?? []);
+          meshes = req.ids.map((id) => {
+            progress(`A gerar malha 3D (${req.kind === 'struct' ? 'estrutura ' : ''}${id})…`);
+            if (req.kind === 'tissue' && id === LABEL_SKIN) {
+              // a "pele" é a superfície corporal contínua, colorida por tecido (e estruturas expostas)
+              const b = meshBody(req.labels, req.dims, req.spacing, req.origin, req.smoothing, req.structs, visible);
+              return { id, mesh: b.mesh, vertexLabels: b.vertexLabels };
+            }
+            return { id, mesh: meshLabel(req.labels, req.dims, req.spacing, req.origin, [id], req.smoothing, req.tissue) };
+          });
         }
-        const visible = new Set(req.visibleStructs ?? []);
-        const meshes = req.ids.map((id) => {
-          progress(`A gerar malha 3D (${req.kind === 'struct' ? 'estrutura ' : ''}${id})…`);
-          if (req.kind === 'tissue' && id === LABEL_SKIN) {
-            // a "pele" é a superfície corporal contínua, colorida por tecido (e estruturas expostas)
-            const b = meshBody(req.labels, req.dims, req.spacing, req.origin, req.smoothing, req.structs, visible);
-            return { id, mesh: b.mesh, vertexLabels: b.vertexLabels };
+        // detalhe sub-voxel (no processo de malhas, não bloqueia a interface)
+        const R = req.refine;
+        const hu = R && huCache?.key === R.key ? huCache.data : null;
+        if (R && hu)
+          for (const m of meshes) {
+            const iso = R.iso?.[m.id] ?? (R.auto?.includes(m.id) ? contrastIso(hu, req.labels, req.dims, m.id) : null);
+            if (iso === null || iso === undefined || !m.mesh.positions.length) continue;
+            progress('A ajustar o detalhe sub-voxel…');
+            const r = refineToIso(m.mesh, { data: hu, dims: req.dims, spacing: req.spacing, origin: req.origin }, { iso });
+            m.mesh = r.mesh;
+            m.subvox = { iso, ...r.stats };
           }
-          return { id, mesh: meshLabel(req.labels, req.dims, req.spacing, req.origin, [id], req.smoothing, req.tissue) };
-        });
         const transfer: Transferable[] = [];
         for (const m of meshes) {
           transfer.push(m.mesh.positions.buffer, m.mesh.normals.buffer, m.mesh.indices.buffer);
           if (m.vertexLabels) transfer.push(m.vertexLabels.buffer);
         }
-        post({ id: req.id, type: 'meshes', kind: req.kind, meshes }, transfer);
+        post({ id: req.id, type: 'meshes', kind: req.kind, meshes, refined: !R || !!hu }, transfer);
         break;
       }
       case 'nifti': {

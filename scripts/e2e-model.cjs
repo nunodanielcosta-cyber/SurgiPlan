@@ -15,6 +15,11 @@ const check = (ok, msg) => { if (!ok) throw new Error('falhou: ' + msg); console
   await page.goto('http://localhost:4173/?demo');
   const idle = () => page.waitForFunction(() => document.getElementById('busy').classList.contains('hidden'), null, { timeout: 180000 });
   await page.waitForFunction(() => { const s = window.surgiplan?.state; return s && s.labels && s.structDefs.length && document.getElementById('busy').classList.contains('hidden'); }, null, { timeout: 180000 });
+  // detalhe sub-voxel feito no processo de malhas (osso, corpo e vasos com contraste)
+  await page.waitForFunction(() => window.surgiplan.lastSubVox.has(4) && window.surgiplan.lastSubVox.has(1), null, { timeout: 60000 }).catch(() => {});
+  const sv = await page.evaluate(() => [...window.surgiplan.lastSubVox].map(([k, v]) => `${k}:${v.moved}/${v.total}:${v.meanShiftMm.toFixed(2)}${v.iso !== undefined ? '@' + Math.round(v.iso) : ''}`));
+  console.log('sub-voxel |', sv.join(' '));
+  check(sv.some((x) => x.startsWith('4:')) && sv.some((x) => x.startsWith('1:')), 'detalhe sub-voxel no osso e no corpo');
   await page.click('.rail-btn[data-tab="modelo"]');
   check(await page.isVisible('#md-run'), 'etapa Modelo visível');
   await page.click('#md-run'); await idle();

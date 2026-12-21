@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { meshLabel } from '../src/core/meshing';
-import { refineToIso } from '../src/core/meshRefine';
+import { contrastIso, refineToIso } from '../src/core/meshRefine';
 import type { Dims, Vec3 } from '../src/core/volume';
 
 /** TAC sintética com volume parcial (4³ subamostras por voxel): osso 1000 HU, tecido 0 HU. */
@@ -97,5 +97,33 @@ describe('detalhe sub-voxel das malhas (projeção na fronteira de intensidade)'
     let maxX0 = -Infinity;
     for (let v = 0; v < base.positions.length / 3; v++) if (Math.hypot(base.positions[3 * v + 1], base.positions[3 * v + 2]) < 5) maxX0 = Math.max(maxX0, base.positions[3 * v]);
     expect(Math.abs(maxX - maxX0)).toBeLessThan(0.3);
+  });
+
+  it('vaso com contraste: limiar próprio e diâmetro corrigido', () => {
+    // vaso Ø 6 mm a 350 HU em tecido a 40 HU; segmentação (IA) 1 voxel mais larga
+    const r0 = 3, sp = 1, n = 24;
+    const s = synth([n, n, n], sp, (x, y) => x * x + y * y <= r0 * r0);
+    for (let i = 0; i < s.hu.length; i++) s.hu[i] = 40 + (s.hu[i] / 1000) * 310;
+    const lab = new Uint8Array(s.hu.length);
+    for (let k = 0; k < n; k++) for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) {
+      const x = s.origin[0] + i * sp, y = s.origin[1] + j * sp;
+      if (x * x + y * y <= (r0 + 1) ** 2) lab[i + n * (j + n * k)] = 7;
+    }
+    const iso = contrastIso(s.hu, lab, s.dims, 7)!;
+    expect(iso).toBeGreaterThan(150);
+    expect(iso).toBeLessThan(260);
+    const base = meshLabel(lab, s.dims, s.spacing, s.origin, [7], 0.8);
+    const ref = refineToIso(base, { data: s.hu, dims: s.dims, spacing: s.spacing, origin: s.origin }, { iso, maxShiftVox: 2 }).mesh;
+    const rad = (m: typeof base) => {
+      let a = 0, c = 0;
+      for (let v = 0; v < m.positions.length / 3; v++) if (Math.abs(m.positions[3 * v + 2]) < 6) (a += Math.hypot(m.positions[3 * v], m.positions[3 * v + 1])), c++;
+      return a / c;
+    };
+    console.log('vaso: limiar', iso.toFixed(0), 'raio antes', rad(base).toFixed(2), 'depois', rad(ref).toFixed(2), 'real', r0);
+    expect(Math.abs(rad(ref) - r0)).toBeLessThan(0.4);
+    expect(Math.abs(rad(ref) - r0)).toBeLessThan(Math.abs(rad(base) - r0));
+    // sem contraste: sem limiar
+    const flat = new Float32Array(s.hu.length).fill(40);
+    expect(contrastIso(flat, lab, s.dims, 7)).toBeNull();
   });
 });
