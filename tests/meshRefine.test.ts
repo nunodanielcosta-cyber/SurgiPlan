@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { meshLabel } from '../src/core/meshing';
-import { contrastIso, refineToIso, subdivideCurved } from '../src/core/meshRefine';
+import { RefineCache, contrastIso, refineToIso, subdivideCurved } from '../src/core/meshRefine';
 import type { Dims, Vec3 } from '../src/core/volume';
 
 /** TAC sintética com volume parcial (4³ subamostras por voxel): osso 1000 HU, tecido 0 HU. */
@@ -175,5 +175,35 @@ describe('detalhe sub-voxel das malhas (projeção na fronteira de intensidade)'
     for (let v = fm.positions.length / 3; v < fs.mesh.positions.length / 3; v++)
       if (Math.abs(fs.mesh.positions[3 * v]) < 4 && Math.abs(fs.mesh.positions[3 * v + 1]) < 4) central++;
     expect(central).toBe(0);
+  });
+
+  it('memória: depois de uma edição local só os vértices perto do corte são procurados, resultado igual', () => {
+    // bloco ósseo 24×24×10 mm; a edição remove um canto (osteotomia)
+    const s = synth([28, 28, 14], 1.25, (x, y, z) => Math.abs(x) < 12 && Math.abs(y) < 12 && Math.abs(z) < 5);
+    const g = { data: s.hu, dims: s.dims, spacing: s.spacing, origin: s.origin };
+    const cache = new RefineCache();
+    const m0 = meshLabel(s.lab, s.dims, s.spacing, s.origin, [4], 1);
+    const r0 = refineToIso(m0, g, { iso: 500, cache });
+    expect(r0.stats.reused).toBe(0);
+    // mesma malha outra vez: tudo reaproveitado
+    expect(refineToIso(m0, g, { iso: 500, cache }).stats.reused).toBe(r0.stats.total);
+    // osteotomia num canto: remove osso (etiqueta e intensidade)
+    const [nx, ny] = s.dims;
+    for (let z = 0; z < s.dims[2]; z++)
+      for (let y = 20; y < ny; y++)
+        for (let x = 20; x < nx; x++) {
+          const i = x + nx * (y + ny * z);
+          s.lab[i] = 3;
+          s.hu[i] = 0;
+        }
+    const m1 = meshLabel(s.lab, s.dims, s.spacing, s.origin, [4], 1);
+    const withC = refineToIso(m1, g, { iso: 500, cache });
+    const without = refineToIso(m1, g, { iso: 500 });
+    console.log('memória: reaproveitados', withC.stats.reused, 'de', withC.stats.total);
+    expect(withC.stats.reused!).toBeGreaterThan(0.4 * withC.stats.total);
+    expect(withC.stats.reused!).toBeLessThan(withC.stats.total);
+    let maxd = 0;
+    for (let q = 0; q < without.mesh.positions.length; q++) maxd = Math.max(maxd, Math.abs(without.mesh.positions[q] - withC.mesh.positions[q]));
+    expect(maxd).toBeLessThan(1e-5);
   });
 });

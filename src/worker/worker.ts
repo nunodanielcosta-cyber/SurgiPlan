@@ -5,7 +5,7 @@ import { buildVolumeFromSlices, makeSeriesSampler, parseDicomFile, seriesRefs, s
 import { makeModelGrid, sampleToGrid, volumeSampler } from '../ai/preprocess';
 import { normalize } from '../ai/sliding';
 import { meshBody, meshLabel } from '../core/meshing';
-import { contrastIso, refineToIso, subdivideCurved } from '../core/meshRefine';
+import { RefineCache, contrastIso, refineToIso, subdivideCurved } from '../core/meshRefine';
 import type { MeshData } from '../core/surfaceNets';
 import { LABEL_SKIN } from '../core/labels';
 import { makePhantomWithStructures } from '../core/phantom';
@@ -40,6 +40,13 @@ let postVol: Volume | null = null;
 let huCache: { key: number; data: Float32Array } | null = null;
 /** amostrador bilinear dos cortes originais (resolução nativa), para o detalhe sub-voxel */
 let nativeSampler: SeriesSampler | null = null;
+/** memória da procura sub-voxel por malha e nível de subdivisão (válida para a mesma imagem e o mesmo limiar) */
+const refineCaches = new Map<string, { sig: string; c: RefineCache }>();
+const refineCache = (name: string, sig: string) => {
+  let e = refineCaches.get(name);
+  if (!e || e.sig !== sig) refineCaches.set(name, (e = { sig, c: new RefineCache() }));
+  return e.c;
+};
 /** campo do registo deformável da 2.ª série (fusão) */
 let secField: import('../core/deformable').DeformField | null = null;
 let doses: RTDose[] = [];
@@ -81,6 +88,7 @@ ctx.onmessage = async (ev: MessageEvent<WorkerRequest>) => {
         progress('A gerar fantoma de demonstração…');
         seriesSampler = null;
         nativeSampler = null;
+        refineCaches.clear();
         seriesSlices = null;
         const { volume, structs } = makePhantomWithStructures(req.spacing);
         post({ id: req.id, type: 'volume', volume, series: [], selected: '', warnings: [], structs }, [volume.data.buffer, structs.buffer]);
@@ -112,6 +120,7 @@ ctx.onmessage = async (ev: MessageEvent<WorkerRequest>) => {
         seriesSlices = slices.filter((s) => s.seriesUID === selected);
         seriesSampler = null;
         nativeSampler = null;
+        refineCaches.clear();
         const volume = buildVolumeFromSlices(
           slices.filter((s) => s.seriesUID === selected),
           req.maxVoxels,
@@ -133,7 +142,7 @@ ctx.onmessage = async (ev: MessageEvent<WorkerRequest>) => {
       case 'mesh': {
         const p = getPool();
         if (req.refine?.hu) huCache = { key: req.refine.key, data: req.refine.hu };
-        let meshes: { id: number; mesh: MeshData; vertexLabels?: Uint8Array; subvox?: { iso: number; native?: boolean; added?: number; moved: number; total: number; meanShiftMm: number } }[];
+        let meshes: { id: number; mesh: MeshData; vertexLabels?: Uint8Array; subvox?: { iso: number; native?: boolean; added?: number; reused?: number; moved: number; total: number; meanShiftMm: number } }[];
         if (p && req.ids.length > 1) {
           progress(`A gerar ${req.ids.length} malhas 3D em ${Math.min(p.size, req.ids.length)} núcleos…`);
           const { id: _id, type: _t, ids, refine: _r, ...base } = req;
@@ -164,18 +173,22 @@ ctx.onmessage = async (ev: MessageEvent<WorkerRequest>) => {
             const useNat = !!nativeSampler && Math.min(nativeSampler.native, nativeSampler.sliceSpacing) < 0.8 * Math.min(...req.spacing);
             const grid = { data: hu, dims: req.dims, spacing: req.spacing, origin: req.origin };
             const ro = useNat ? { iso, sample: nativeSampler!.sample, stepMm: Math.max(0.15, Math.min(natMm, Math.min(...req.spacing)) / 4) } : { iso };
-            let r = refineToIso(m.mesh, grid, ro);
+            const sig = `${R.key}|${iso}|${useNat}|${req.dims}|${req.spacing}|${req.origin}`, base = `${req.kind}:${m.id}`;
+            let r = refineToIso(m.mesh, grid, { ...ro, cache: refineCache(`${base}:0`, sig) });
+            let reused = r.stats.reused ?? 0, searched = r.stats.total;
             // mais vértices onde a superfície curva (2 níveis), exceto no corpo (cores por vértice)
             let added = 0;
             if (!m.vertexLabels)
-              for (const ang of [25, 15]) {
+              for (const [lvl, ang] of [[1, 25], [2, 15]]) {
                 const sd = subdivideCurved(r.mesh, { minEdgeMm: 0.6 * Math.min(...req.spacing), minAngleDeg: ang, maxNewFrac: 0.25 });
                 if (!sd.added) break;
                 added += sd.added;
-                r = refineToIso(sd.mesh, grid, ro);
+                r = refineToIso(sd.mesh, grid, { ...ro, cache: refineCache(`${base}:${lvl}`, sig) });
+                reused += r.stats.reused ?? 0;
+                searched += r.stats.total;
               }
             m.mesh = r.mesh;
-            m.subvox = { iso, native: useNat, added, ...r.stats };
+            m.subvox = { iso, native: useNat, added, ...r.stats, reused: searched ? reused / searched : 0 };
           }
         const transfer: Transferable[] = [];
         for (const m of meshes) {

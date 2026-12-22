@@ -155,3 +155,28 @@ centros das faces piorou (140 → 155): alguns vértices precisam da janela comp
 
 Próximo passo (iteração 7): o tempo restante está nas projeções (3 × ~0,3 s), por isso o ganho seguinte é não as
 repetir: numa osteotomia/edição, refazer e projetar só a região alterada do osso e coser com a malha anterior.
+
+## Iteração 7 — memória da procura sub-voxel nas edições (2026-12-22)
+
+Medição: numa osteotomia, a malha do osso era refeita do zero: malha base ~0,65 s + 3 projeções e 2 subdivisões
+~1,25 s (TAC 1), embora a edição só mude alguns centímetros cúbicos.
+
+Feito (`RefineCache`): o processo de malhas guarda, por malha e nível de subdivisão, o cruzamento encontrado para
+cada vértice, indexado pela posição e normal **exatas** (bits) antes da projeção. Longe da edição, a malha base sai
+bit a bit igual (desfoque e Taubin são locais), por isso esses vértices reaproveitam o resultado sem voltar a amostrar
+a imagem; perto do corte as posições mudam e há procura normal. Tabela de endereçamento aberto com comparação das 6
+coordenadas (um primeiro ensaio com `Map` e hash de 52 bits tinha colisões). A memória é invalidada ao mudar de
+imagem, de limiar ou de grelha.
+
+Resultados:
+
+| Caso | Antes | Depois |
+|---|---|---|
+| Fantoma, canto removido | — | resultado igual ao sem memória (< 1e-5 mm) |
+| TAC 1: osteotomia (cubo de 2 cm), osso refeito | ~1,9 s | 1,05 s; 99 % dos vértices reaproveitados |
+| TAC 2: idem | ~2,1 s | 1,3 s |
+| Browser (fantoma): refazer o osso com a mesma imagem | — | 100 % reaproveitado |
+
+Próximo passo (iteração 8): o que resta é a malha base (desfoque + surface nets, ~0,65 s): limitar o desfoque e a
+extração à caixa da edição (dilatada 3σ) e reaproveitar o resto do campo; depois, voltar ao detalhe — arestas vivas
+nas faces de corte das osteotomias.

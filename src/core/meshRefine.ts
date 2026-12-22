@@ -33,6 +33,72 @@ export interface RefineOptions {
   sample?: (x: number, y: number, z: number) => number;
   /** passo da procura ao longo da normal (mm); por omissão ¼ do voxel da grelha */
   stepMm?: number;
+  /**
+   * memória da procura anterior: vértices com exatamente a mesma posição e normal (zonas que uma edição não tocou)
+   * reaproveitam o cruzamento encontrado da última vez, sem voltar a amostrar a imagem
+   */
+  cache?: RefineCache;
+}
+
+/** Memória de cruzamentos por vértice (posição + normal exatas → deslocamento), para refazer só o que mudou. */
+export class RefineCache {
+  private table = new Int32Array(0); // endereçamento aberto: índice do vértice + 1 (0 = vazio)
+  private key = new Float32Array(0);
+  private val = new Float32Array(0);
+  hits = 0;
+  /** hash de 32 bits das 6 coordenadas (bits exatos), mistura do murmur3 */
+  static hash(p: Float32Array, n: Float32Array, v: number): number {
+    const u = new Uint32Array(p.buffer, p.byteOffset + 12 * v, 3), w = new Uint32Array(n.buffer, n.byteOffset + 12 * v, 3);
+    let h = 0x9747b28c;
+    for (let i = 0; i < 6; i++) {
+      let k = i < 3 ? u[i] : w[i - 3];
+      k = Math.imul(k, 0xcc9e2d51);
+      k = (k << 15) | (k >>> 17);
+      k = Math.imul(k, 0x1b873593);
+      h ^= k;
+      h = (h << 13) | (h >>> 19);
+      h = (Math.imul(h, 5) + 0xe6546b64) | 0;
+    }
+    h ^= h >>> 16;
+    h = Math.imul(h, 0x85ebca6b);
+    h ^= h >>> 13;
+    h = Math.imul(h, 0xc2b2ae35);
+    h ^= h >>> 16;
+    return h >>> 0;
+  }
+  private same(i: number, p: Float32Array, n: Float32Array, v: number) {
+    for (let c = 0; c < 3; c++) if (this.key[6 * i + c] !== p[3 * v + c] || this.key[6 * i + 3 + c] !== n[3 * v + c]) return false;
+    return true;
+  }
+  /** deslocamento guardado (NaN = sem cruzamento), ou undefined se o vértice não estava na malha anterior */
+  get(p: Float32Array, n: Float32Array, v: number, h: number): number | undefined {
+    const T = this.table, mask = T.length - 1;
+    if (!T.length) return undefined;
+    for (let s = h & mask; ; s = (s + 1) & mask) {
+      const e = T[s];
+      if (!e) return undefined;
+      if (this.same(e - 1, p, n, v)) {
+        this.hits++;
+        return this.val[e - 1];
+      }
+    }
+  }
+  /** substitui o conteúdo pelos vértices desta malha */
+  store(p: Float32Array, n: Float32Array, hashes: Uint32Array, shift: Float32Array, ok: Uint8Array) {
+    const nv = shift.length;
+    let size = 1;
+    while (size < 2 * nv) size <<= 1;
+    const T = (this.table = new Int32Array(size)), mask = size - 1;
+    this.key = new Float32Array(6 * nv);
+    this.val = new Float32Array(nv);
+    for (let v = 0; v < nv; v++) {
+      for (let c = 0; c < 3; c++) (this.key[6 * v + c] = p[3 * v + c]), (this.key[6 * v + 3 + c] = n[3 * v + c]);
+      this.val[v] = ok[v] ? shift[v] : NaN;
+      let s = hashes[v] & mask;
+      while (T[s]) s = (s + 1) & mask;
+      T[s] = v + 1;
+    }
+  }
 }
 
 export function trilinear(g: RefineGrid, x: number, y: number, z: number): number {
@@ -50,6 +116,8 @@ export function trilinear(g: RefineGrid, x: number, y: number, z: number): numbe
 }
 
 export interface RefineStats {
+  /** vértices reaproveitados da procura anterior (memória) */
+  reused?: number;
   moved: number;
   total: number;
   meanShiftMm: number;
@@ -87,11 +155,21 @@ export function refineToIso(m: MeshData, g: RefineGrid, opt: RefineOptions): { m
     }
     return best;
   };
+  const C = opt.cache, hashes = C ? new Uint32Array(nv) : null;
+  if (C) C.hits = 0;
   for (let v = 0; v < nv; v++) {
     const px = P[3 * v], py = P[3 * v + 1], pz = P[3 * v + 2];
     const nx = N[3 * v], ny = N[3 * v + 1], nz = N[3 * v + 2];
     if (!(nx * nx + ny * ny + nz * nz > 0.5)) continue;
     let best: number;
+    if (C) {
+      const hv = (hashes![v] = RefineCache.hash(P, N, v));
+      const c = C.get(P, N, v, hv);
+      if (c !== undefined) {
+        if (Number.isFinite(c)) (shift[v] = c), (ok[v] = 1);
+        continue;
+      }
+    }
     if (opt.sample) {
       // grosso → fino: primeiro na grelha (barata), depois na amostragem fina só à volta (±½ voxel)
       const c = search(fg, px, py, pz, nx, ny, nz, -R, R, h / 4);
@@ -103,6 +181,7 @@ export function refineToIso(m: MeshData, g: RefineGrid, opt: RefineOptions): { m
       ok[v] = 1;
     }
   }
+  if (C) C.store(P, N, hashes!, shift, ok);
   // vizinhança (anel 1) para suavizar o campo de deslocamentos
   const I = m.indices, adjStart = new Int32Array(nv + 1);
   for (let t = 0; t < I.length; t++) adjStart[I[t] + 1] += 2;
@@ -143,7 +222,7 @@ export function refineToIso(m: MeshData, g: RefineGrid, opt: RefineOptions): { m
       sum += Math.abs(s);
     }
   }
-  return { mesh: { positions: out, normals: computeNormals(out, I), indices: I }, stats: { moved, total: nv, meanShiftMm: moved ? sum / moved : 0 } };
+  return { mesh: { positions: out, normals: computeNormals(out, I), indices: I }, stats: { reused: C?.hits ?? 0, moved, total: nv, meanShiftMm: moved ? sum / moved : 0 } };
 }
 
 /**

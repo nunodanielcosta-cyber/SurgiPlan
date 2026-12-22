@@ -157,6 +157,43 @@ describe.skipIf(!HN)('calibração: detalhe sub-voxel das malhas em TAC reais', 
             e.sort((a2, b2) => a2 - b2);
             return { med: e[Math.floor(e.length / 2)], p90: e[Math.floor(e.length * 0.9)] };
           };
+          // osteotomia simulada (cubo de 2 cm no osso) e malha refeita: a memória poupa a procura longe do corte
+          {
+            const { RefineCache } = await import('../src/core/meshRefine');
+            const C = [new RefineCache(), new RefineCache(), new RefineCache()];
+            const pipe = (labels: Uint8Array) => {
+              let q = refineToIso(meshLabel(labels, vol.dims, vol.spacing, vol.origin, [4], 1), vol, { ...ro, cache: C[0] });
+              const st = [q.stats.reused ?? 0];
+              let lvl = 1;
+              for (const ang of [25, 15]) {
+                const sd = subdivideCurved(q.mesh, { minEdgeMm: 0.6 * Math.min(...vol.spacing), minAngleDeg: ang, maxNewFrac: 0.25 });
+                if (!sd.added) break;
+                q = refineToIso(sd.mesh, vol, { ...ro, cache: C[lvl++] });
+                st.push(q.stats.reused ?? 0);
+              }
+              return { q, st };
+            };
+            pipe(seg.labels);
+            const lab2 = seg.labels.slice();
+            // centro: um voxel de osso perto do meio do volume
+            const [nx, ny, nz] = vol.dims;
+            let cx = 0, cy = 0, cz = 0;
+            for (let d = 0; d < nx * ny * nz && !cx; d++) {
+              const i = Math.floor(nx * ny * nz / 2) + d;
+              if (lab2[i] === 4) (cx = i % nx), (cy = Math.floor(i / nx) % ny), (cz = Math.floor(i / (nx * ny)));
+            }
+            const rv = Math.round(10 / vol.spacing[0]);
+            for (let z = cz - rv; z <= cz + rv; z++)
+              for (let y = cy - rv; y <= cy + rv; y++)
+                for (let x = cx - rv; x <= cx + rv; x++)
+                  if (x >= 0 && y >= 0 && z >= 0 && x < nx && y < ny && z < nz && lab2[x + nx * (y + ny * z)] === 4) lab2[x + nx * (y + ny * z)] = 3;
+            const t5 = performance.now();
+            const e = pipe(lab2);
+            const t6 = performance.now();
+            const tot = e.q.stats.total;
+            console.log(`  osteotomia: malha+projeção+subdivisão refeitas em ${(t6 - t5).toFixed(0)} ms (sem memória ${(t4 - t3 + (t2 - t1)).toFixed(0)} ms + malha); reaproveitados por nível ${e.st.join(' / ')} (final ${tot} vértices)`);
+            expect(e.st[0]).toBeGreaterThan(0.8 * rn.stats.total);
+          }
           const c0 = cen(rn.mesh), c1 = cen(r.mesh);
           console.log(`  osso subdividido: vértices ${rn.mesh.positions.length / 3} → ${r.mesh.positions.length / 3} (${(t4 - t3).toFixed(0)} ms); |HU−limiar| nos centros das faces: mediana ${c0.med.toFixed(0)} → ${c1.med.toFixed(0)}, p90 ${c0.p90.toFixed(0)} → ${c1.p90.toFixed(0)}`);
           expect(c1.p90).toBeLessThan(c0.p90);

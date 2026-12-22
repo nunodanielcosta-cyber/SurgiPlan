@@ -20,6 +20,14 @@ const check = (ok, msg) => { if (!ok) throw new Error('falhou: ' + msg); console
   const sv = await page.evaluate(() => [...window.surgiplan.lastSubVox].map(([k, v]) => `${k}:${v.moved}/${v.total}:${v.meanShiftMm.toFixed(2)}${v.iso !== undefined ? '@' + Math.round(v.iso) : ''}`));
   console.log('sub-voxel |', sv.join(' '));
   check(sv.some((x) => x.startsWith('4:')) && sv.some((x) => x.startsWith('1:')), 'detalhe sub-voxel no osso e no corpo');
+  // refazer as malhas com a mesma imagem: a procura sub-voxel é reaproveitada (memória no processo de malhas)
+  await page.evaluate(() => { window.surgiplan.lastSubVox.clear(); const c = document.getElementById('p-subvox'); c.checked = false; c.dispatchEvent(new Event('change')); });
+  await page.waitForTimeout(1500);
+  await page.evaluate(() => { const c = document.getElementById('p-subvox'); c.checked = true; c.dispatchEvent(new Event('change')); });
+  await page.waitForFunction(() => window.surgiplan.lastSubVox.has(4), null, { timeout: 60000 }).catch(() => {});
+  const reused = await page.evaluate(() => window.surgiplan.lastSubVox.get(4)?.reused ?? -1);
+  console.log('sub-voxel reaproveitado no osso |', reused);
+  check(reused > 0.9, 'memória da procura sub-voxel reaproveitada ao refazer o osso');
   await page.click('.rail-btn[data-tab="modelo"]');
   check(await page.isVisible('#md-run'), 'etapa Modelo visível');
   await page.click('#md-run'); await idle();
