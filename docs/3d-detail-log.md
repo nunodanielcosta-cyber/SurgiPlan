@@ -219,3 +219,25 @@ ganharia ≤ 0,07 mm. Não foi incluída (código revertido).
 Próximo passo (iteração 10): perceber os maus 10 % do osso nas TAC reais (p90 |HU − limiar| 64–140 nos centros
 das faces): classificar onde estão (osso fino com as duas corticais a < 1,5 voxel, dentes/metal, cartilagem
 calcificada) e atacar a maior fatia.
+
+## Iteração 10 — suavizar só os deslocamentos discordantes (2026-12-22)
+
+Medição: nas TAC reais, os piores 10 % das faces do osso (p90 |HU − limiar| 64–140) foram classificados pelo perfil
+ao longo da normal: 69–81 % tinham um cruzamento perto e dentro da janela (osso fino 6–10 %, cruzamento fora da
+janela 8–14 %, paredes 4–5 %, metal 0 %). Ou seja, a procura encontrava a fronteira, mas o vértice não ficava lá:
+a média dos deslocamentos no anel 1 (contra ruído) puxava os vértices para fora da fronteira em zonas irregulares.
+
+Feito: a média só substitui o deslocamento de um vértice quando ele discorda da média dos vizinhos por mais de
+½ voxel (cruzamento espúrio); nos outros casos o vértice fica exatamente no cruzamento (`outlierVox`, por omissão 0,5).
+
+| TAC | |HU − limiar| nos vértices (mediana) | Centros das faces (mediana / p90) | Rugosidade p90 |
+|---|---|---|---|
+| 1 | 37 → 0 | 37 / 140 → 24 / 125 | 0,664 → 0,630 mm |
+| 2 | 19 → 0 | 16 / 64 → 11 / 50 | 0,394 → 0,388 mm |
+
+(Também ensaiado: sem nenhuma suavização — fidelidade semelhante, mas rugosidade p90 +6–9 %; limiar de ¼ voxel —
+pior nas duas.) Fantomas: sem regressões (esfera, placa, bastão, vaso, subdivisão).
+
+Próximo passo (iteração 11): os cruzamentos fora da janela (8–14 % dos piores) — onde a segmentação está a > 1,5
+voxels da fronteira real; alargar a janela só quando a procura falha, com verificação de que o cruzamento encontrado
+pertence à mesma superfície (sentido do gradiente coerente com a normal).

@@ -27,6 +27,12 @@ export interface RefineOptions {
   /** iterações de suavização do campo de deslocamentos (por omissão 1) */
   smoothIter?: number;
   /**
+   * só suaviza os deslocamentos que discordam da média dos vizinhos por mais do que esta fração do voxel
+   * (cruzamentos espúrios); os outros ficam exatamente no cruzamento. Por omissão ½ voxel; Infinity = nunca
+   * suaviza, 0 = suaviza todos.
+   */
+  outlierVox?: number;
+  /**
    * amostrador das intensidades (LPS, mm) em vez da grelha de trabalho: p. ex. os cortes DICOM originais, com
    * resolução nativa quando o volume de trabalho foi reduzido
    */
@@ -193,20 +199,23 @@ export function refineToIso(m: MeshData, g: RefineGrid, opt: RefineOptions): { m
       adj[fill[a]++] = b;
       adj[fill[b]++] = a;
     }
+  const outTol = (opt.outlierVox ?? 0.5) * h;
   let cur = shift;
   for (let it = 0; it < (opt.smoothIter ?? 1); it++) {
     const nxt = new Float32Array(nv);
     for (let v = 0; v < nv; v++) {
       if (!ok[v]) continue;
-      let s = cur[v] * 2, w = 2;
+      let s = cur[v] * 2, w = 2, sn = 0, wn = 0;
       for (let q = adjStart[v]; q < adjStart[v + 1]; q++) {
         const u = adj[q];
         if (ok[u]) {
           s += cur[u];
           w++;
+          sn += cur[u];
+          wn++;
         }
       }
-      nxt[v] = s / w;
+      nxt[v] = !wn || Math.abs(cur[v] - sn / wn) <= outTol ? cur[v] : s / w;
     }
     cur = nxt;
   }
