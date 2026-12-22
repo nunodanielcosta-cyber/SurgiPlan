@@ -1282,7 +1282,7 @@ async function remesh(ids: Iterable<number>) {
  * Detalhe sub-voxel (TAC): o osso e a superfície do corpo passam para a fronteira de intensidade
  * (limiares da segmentação). Paredes de ressecções simuladas não têm cruzamento e ficam onde estão.
  */
-const lastSubVox = new Map<number, { iso?: number; native?: boolean; moved: number; total: number; meanShiftMm: number }>();
+const lastSubVox = new Map<number, { iso?: number; native?: boolean; added?: number; moved: number; total: number; meanShiftMm: number }>();
 const subVoxOn = (vol: Volume) => vol.modality === 'CT' && !!($('p-subvox') as HTMLInputElement | null)?.checked;
 /** limiares da segmentação para o osso e a superfície do corpo */
 function tissueIso(): Record<number, number> {
@@ -1314,10 +1314,10 @@ function withHu(t: Transferable[]): Transferable[] {
   huPending = null;
   return h ? [...t, h.buffer] : t;
 }
-function noteSubVox(id: number, st: { iso?: number; native?: boolean; moved: number; total: number; meanShiftMm: number }) {
+function noteSubVox(id: number, st: { iso?: number; native?: boolean; added?: number; moved: number; total: number; meanShiftMm: number }) {
   lastSubVox.set(id, st);
   const name = id === LABEL_BONE ? 'osso' : id === LABEL_SKIN ? 'corpo' : id >= 1000 ? state.structDefs.find((d) => d.id === id - 1000)?.name ?? 'estrutura' : 'tecido';
-  recordTime('subvox', 0, `${name}: ${st.moved}/${st.total} vértices, desvio médio ${st.meanShiftMm.toFixed(2)} mm${st.iso !== undefined ? `, limiar ${st.iso.toFixed(0)} HU` : ''}${st.native ? ', cortes originais' : ''}`);
+  recordTime('subvox', 0, `${name}: ${st.moved}/${st.total} vértices, desvio médio ${st.meanShiftMm.toFixed(2)} mm${st.iso !== undefined ? `, limiar ${st.iso.toFixed(0)} HU` : ''}${st.native ? ', cortes originais' : ''}${st.added ? `, +${st.added} vértices nas zonas curvas` : ''}`);
 }
 /** recurso: sem intensidades no processo de malhas (p. ex. reiniciado), ajusta aqui */
 function subVoxel(id: number, mesh: MeshData, vol: Volume): MeshData {

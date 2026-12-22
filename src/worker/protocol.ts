@@ -74,7 +74,7 @@ export type WorkerResponse =
     }
   | { id: number; type: 'config'; threads: number; shared: boolean }
   | { id: number; type: 'segmented'; labels: Uint8Array; depth: Uint16Array }
-  | { id: number; type: 'meshes'; kind: 'tissue' | 'struct'; meshes: { id: number; mesh: MeshData; vertexLabels?: Uint8Array; subvox?: { iso: number; native?: boolean; moved: number; total: number; meanShiftMm: number } }[]; refined?: boolean }
+  | { id: number; type: 'meshes'; kind: 'tissue' | 'struct'; meshes: { id: number; mesh: MeshData; vertexLabels?: Uint8Array; subvox?: { iso: number; native?: boolean; added?: number; moved: number; total: number; meanShiftMm: number } }[]; refined?: boolean }
   | { id: number; type: 'nifti'; structs: Uint8Array; added: { id: number; rawName: string; voxels: number }[]; skipped: string[] }
   | { id: number; type: 'critdist'; dist: Float32Array; nearest: Uint8Array }
   | {

@@ -178,3 +178,71 @@ export function contrastIso(data: ArrayLike<number>, labels: Uint8Array, dims: D
   const a = sIn / nIn, b = sOut / nOut;
   return Math.abs(a - b) >= 100 ? (a + b) / 2 : null;
 }
+
+/**
+ * Subdivisão adaptativa: divide ao meio as arestas onde a superfície curva (ângulo entre as normais dos extremos
+ * ≥ `minAngleDeg`) e que são mais compridas do que `minEdgeMm`, triangulando cada face com 1, 2 ou 3 arestas
+ * divididas (a malha continua fechada e sem fendas, porque a divisão é por aresta, partilhada pelas duas faces).
+ * Os vértices novos ficam no ponto médio, com a normal média; depois da projeção (refineToIso) passam a seguir a
+ * superfície real — mais vértices só onde a curvatura o pede (dentes, órbita, apófises), não na malha toda.
+ */
+export function subdivideCurved(m: MeshData, opt: { minAngleDeg?: number; minEdgeMm: number; maxNewFrac?: number }): { mesh: MeshData; added: number } {
+  const P = m.positions, N = m.normals, I = m.indices, nv = P.length / 3;
+  const cosT = Math.cos(((opt.minAngleDeg ?? 25) * Math.PI) / 180), minE2 = opt.minEdgeMm * opt.minEdgeMm;
+  const maxNew = Math.floor(nv * (opt.maxNewFrac ?? 0.6));
+  const mid = new Map<number, number>();
+  const key = (a: number, b: number) => (a < b ? a * nv + b : b * nv + a);
+  const newP: number[] = [], newN: number[] = [];
+  const want = (a: number, b: number) => {
+    const d = N[3 * a] * N[3 * b] + N[3 * a + 1] * N[3 * b + 1] + N[3 * a + 2] * N[3 * b + 2];
+    if (d > cosT) return false;
+    const dx = P[3 * a] - P[3 * b], dy = P[3 * a + 1] - P[3 * b + 1], dz = P[3 * a + 2] - P[3 * b + 2];
+    return dx * dx + dy * dy + dz * dz >= minE2;
+  };
+  // 1) arestas a dividir (por ordem de ângulo, até ao limite de vértices novos)
+  const cand: { k: number; a: number; b: number; d: number }[] = [];
+  for (let t = 0; t < I.length; t += 3)
+    for (let e = 0; e < 3; e++) {
+      const a = I[t + e], b = I[t + ((e + 1) % 3)];
+      if (a < b && want(a, b)) cand.push({ k: key(a, b), a, b, d: N[3 * a] * N[3 * b] + N[3 * a + 1] * N[3 * b + 1] + N[3 * a + 2] * N[3 * b + 2] });
+    }
+  // arestas interiores aparecem nas duas faces com a < b numa delas: garantir unicidade
+  cand.sort((x, y) => x.d - y.d);
+  for (const c of cand) {
+    if (mid.has(c.k)) continue;
+    if (mid.size >= maxNew) break;
+    const id = nv + newP.length / 3;
+    mid.set(c.k, id);
+    newP.push((P[3 * c.a] + P[3 * c.b]) / 2, (P[3 * c.a + 1] + P[3 * c.b + 1]) / 2, (P[3 * c.a + 2] + P[3 * c.b + 2]) / 2);
+    let nx = N[3 * c.a] + N[3 * c.b], ny = N[3 * c.a + 1] + N[3 * c.b + 1], nz = N[3 * c.a + 2] + N[3 * c.b + 2];
+    const l = Math.hypot(nx, ny, nz) || 1;
+    newN.push(nx / l, ny / l, nz / l);
+  }
+  if (!mid.size) return { mesh: m, added: 0 };
+  // 2) triangular cada face conforme as arestas divididas (mantendo a orientação a→b→c)
+  const out: number[] = [];
+  for (let t = 0; t < I.length; t += 3) {
+    const v = [I[t], I[t + 1], I[t + 2]];
+    const mm = [0, 1, 2].map((e) => mid.get(key(v[e], v[(e + 1) % 3])) ?? -1); // mm[e] = meio da aresta v[e]→v[e+1]
+    const n = mm.filter((x) => x >= 0).length;
+    if (n === 0) out.push(v[0], v[1], v[2]);
+    else if (n === 3) out.push(v[0], mm[0], mm[2], mm[0], v[1], mm[1], mm[2], mm[1], v[2], mm[0], mm[1], mm[2]);
+    else if (n === 1) {
+      const e = mm.findIndex((x) => x >= 0), a = v[e], b = v[(e + 1) % 3], c = v[(e + 2) % 3], x = mm[e];
+      out.push(a, x, c, x, b, c);
+    } else {
+      // duas arestas: e1 = a sem divisão; a = v[(e1+2)%3]... rodar para que a aresta não dividida seja c→a
+      const e0 = mm.findIndex((x) => x < 0); // aresta v[e0]→v[e0+1] não dividida
+      const a = v[(e0 + 1) % 3], b = v[(e0 + 2) % 3], c = v[e0];
+      const mab = mm[(e0 + 1) % 3], mbc = mm[(e0 + 2) % 3]; // a→b e b→c divididas; c→a não
+      out.push(mab, b, mbc, a, mab, mbc, a, mbc, c);
+    }
+  }
+  const pos = new Float32Array(P.length + newP.length);
+  pos.set(P);
+  pos.set(newP, P.length);
+  const nor = new Float32Array(N.length + newN.length);
+  nor.set(N);
+  nor.set(newN, N.length);
+  return { mesh: { positions: pos, normals: nor, indices: Uint32Array.from(out) }, added: mid.size };
+}

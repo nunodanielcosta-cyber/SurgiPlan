@@ -87,3 +87,28 @@ Resultados (2 TAC reais reduzidas a 6 M voxels; mediana |HU − limiar| medida n
 Próximo passo (iteração 4): a malha continua com a densidade de vértices da grelha reduzida (1 vértice por voxel
 de 1,6–1,8 mm): subdividir as faces do osso onde a curvatura medida nos cortes originais é alta (órbita, dentes,
 processos) e projetar os novos vértices — mais detalhe sem refazer a grelha toda.
+
+## Iteração 4 — subdivisão adaptativa nas zonas curvas (2026-12-22)
+
+Medição que motivou: depois da iteração 3 os vértices estão na fronteira, mas entre eles as faces são planas
+(1 vértice por voxel da grelha de trabalho, 1,6–1,8 mm): nas zonas curvas o centro das faces fica fora da superfície.
+
+Feito (`subdivideCurved`): divide ao meio as arestas cujas normais dos extremos fazem ≥ 25° (2.º nível: ≥ 15°) e com
+≥ 0,6 voxel, triangulando cada face com 1, 2 ou 3 arestas divididas (malha continua fechada); os vértices novos são
+projetados como os outros (nos cortes originais quando existem). Limite de +25 % de vértices por nível. Osso e vasos;
+o corpo fica de fora (cores por vértice).
+
+Resultados:
+
+| Caso | Antes | Depois |
+|---|---|---|
+| Esfera R 2,8 mm (voxel 1,5 mm): excesso do erro de faceta sobre o dos vértices | 0,114 mm | 0,037 mm |
+| Face plana | — | sem vértices novos |
+| TAC 1, osso: |HU−limiar| nos centros das faces, mediana / p90 | 41 / 152 | 37 / 140 (+56 % vértices, 1,5 s) |
+| TAC 2, osso | 21 / 78 | 16 / 65 (+56 % vértices, 1,9 s) |
+
+Custo: 1,5–1,9 s no processo de malhas por cada nova malha do osso (não bloqueia a interface, mas atrasa a
+atualização 3D depois de uma osteotomia).
+
+Próximo passo (iteração 5): reduzir esse atraso — nas edições, gerar e refinar só a região alterada do osso e
+reaproveitar o resto da malha anterior (hoje a malha do osso é refeita inteira a cada corte).

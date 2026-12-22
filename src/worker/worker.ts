@@ -5,7 +5,7 @@ import { buildVolumeFromSlices, makeSeriesSampler, parseDicomFile, seriesRefs, s
 import { makeModelGrid, sampleToGrid, volumeSampler } from '../ai/preprocess';
 import { normalize } from '../ai/sliding';
 import { meshBody, meshLabel } from '../core/meshing';
-import { contrastIso, refineToIso } from '../core/meshRefine';
+import { contrastIso, refineToIso, subdivideCurved } from '../core/meshRefine';
 import type { MeshData } from '../core/surfaceNets';
 import { LABEL_SKIN } from '../core/labels';
 import { makePhantomWithStructures } from '../core/phantom';
@@ -133,7 +133,7 @@ ctx.onmessage = async (ev: MessageEvent<WorkerRequest>) => {
       case 'mesh': {
         const p = getPool();
         if (req.refine?.hu) huCache = { key: req.refine.key, data: req.refine.hu };
-        let meshes: { id: number; mesh: MeshData; vertexLabels?: Uint8Array; subvox?: { iso: number; native?: boolean; moved: number; total: number; meanShiftMm: number } }[];
+        let meshes: { id: number; mesh: MeshData; vertexLabels?: Uint8Array; subvox?: { iso: number; native?: boolean; added?: number; moved: number; total: number; meanShiftMm: number } }[];
         if (p && req.ids.length > 1) {
           progress(`A gerar ${req.ids.length} malhas 3D em ${Math.min(p.size, req.ids.length)} núcleos…`);
           const { id: _id, type: _t, ids, refine: _r, ...base } = req;
@@ -162,11 +162,20 @@ ctx.onmessage = async (ev: MessageEvent<WorkerRequest>) => {
             if (seriesSlices && !nativeSampler) nativeSampler = makeSeriesSampler(seriesSlices);
             const natMm = nativeSampler ? Math.max(nativeSampler.native, Math.min(nativeSampler.sliceSpacing, 3 * nativeSampler.native)) : Infinity;
             const useNat = !!nativeSampler && Math.min(nativeSampler.native, nativeSampler.sliceSpacing) < 0.8 * Math.min(...req.spacing);
-            const r = refineToIso(m.mesh, { data: hu, dims: req.dims, spacing: req.spacing, origin: req.origin }, useNat
-              ? { iso, sample: nativeSampler!.sample, stepMm: Math.max(0.15, Math.min(natMm, Math.min(...req.spacing)) / 4) }
-              : { iso });
+            const grid = { data: hu, dims: req.dims, spacing: req.spacing, origin: req.origin };
+            const ro = useNat ? { iso, sample: nativeSampler!.sample, stepMm: Math.max(0.15, Math.min(natMm, Math.min(...req.spacing)) / 4) } : { iso };
+            let r = refineToIso(m.mesh, grid, ro);
+            // mais vértices onde a superfície curva (2 níveis), exceto no corpo (cores por vértice)
+            let added = 0;
+            if (!m.vertexLabels)
+              for (const ang of [25, 15]) {
+                const sd = subdivideCurved(r.mesh, { minEdgeMm: 0.6 * Math.min(...req.spacing), minAngleDeg: ang, maxNewFrac: 0.25 });
+                if (!sd.added) break;
+                added += sd.added;
+                r = refineToIso(sd.mesh, grid, ro);
+              }
             m.mesh = r.mesh;
-            m.subvox = { iso, native: useNat, ...r.stats };
+            m.subvox = { iso, native: useNat, added, ...r.stats };
           }
         const transfer: Transferable[] = [];
         for (const m of meshes) {

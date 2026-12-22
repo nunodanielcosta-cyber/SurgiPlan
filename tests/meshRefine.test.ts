@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { meshLabel } from '../src/core/meshing';
-import { contrastIso, refineToIso } from '../src/core/meshRefine';
+import { contrastIso, refineToIso, subdivideCurved } from '../src/core/meshRefine';
 import type { Dims, Vec3 } from '../src/core/volume';
 
 /** TAC sintética com volume parcial (4³ subamostras por voxel): osso 1000 HU, tecido 0 HU. */
@@ -125,5 +125,55 @@ describe('detalhe sub-voxel das malhas (projeção na fronteira de intensidade)'
     // sem contraste: sem limiar
     const flat = new Float32Array(s.hu.length).fill(40);
     expect(contrastIso(flat, lab, s.dims, 7)).toBeNull();
+  });
+
+  it('subdivisão adaptativa: menos erro de faceta nas zonas curvas, malha fechada', () => {
+    const R = 2.8, s = synth([14, 14, 14], 1.5, (x, y, z) => x * x + y * y + z * z <= R * R);
+    const g = { data: s.hu, dims: s.dims, spacing: s.spacing, origin: s.origin };
+    const base = refineToIso(meshLabel(s.lab, s.dims, s.spacing, s.origin, [4], 1), g, { iso: 500 }).mesh;
+    const sub = subdivideCurved(base, { minEdgeMm: 0.75 });
+    const ref1 = refineToIso(sub.mesh, g, { iso: 500 }).mesh;
+    const sub2 = subdivideCurved(ref1, { minEdgeMm: 0.75, minAngleDeg: 15 });
+    const ref = refineToIso(sub2.mesh, g, { iso: 500 }).mesh;
+    const vtx = (m: typeof base) => { let e = 0; for (let v = 0; v < m.positions.length / 3; v++) e += Math.abs(Math.hypot(m.positions[3 * v], m.positions[3 * v + 1], m.positions[3 * v + 2]) - R); return e / (m.positions.length / 3); };
+    console.log('vértices: erro', vtx(base).toFixed(3), vtx(ref1).toFixed(3), vtx(ref).toFixed(3), '| 1 nível', facet(ref1).toFixed(3));
+    // erro de faceta: centro de cada triângulo vs esfera real
+    function facet(m: typeof base) {
+      let e = 0;
+      const n = m.indices.length / 3;
+      for (let t = 0; t < m.indices.length; t += 3) {
+        let x = 0, y = 0, z = 0;
+        for (let q = 0; q < 3; q++) (x += m.positions[3 * m.indices[t + q]]), (y += m.positions[3 * m.indices[t + q] + 1]), (z += m.positions[3 * m.indices[t + q] + 2]);
+        e += Math.abs(Math.hypot(x / 3, y / 3, z / 3) - R);
+      }
+      return e / n;
+    }
+    const closed = (m: typeof base) => {
+      const c = new Map<string, number>();
+      for (let t = 0; t < m.indices.length; t += 3)
+        for (let e = 0; e < 3; e++) {
+          const a = m.indices[t + e], b = m.indices[t + ((e + 1) % 3)];
+          const k = a < b ? `${a},${b}` : `${b},${a}`;
+          c.set(k, (c.get(k) ?? 0) + 1);
+        }
+      return [...c.values()].every((x) => x === 2);
+    };
+    const f0 = facet(base), f1 = facet(ref);
+    console.log('subdivisão: vértices', base.positions.length / 3, '→', ref.positions.length / 3, '| erro de faceta', f0.toFixed(3), '→', f1.toFixed(3));
+    expect(sub.added).toBeGreaterThan(0);
+    expect(closed(base)).toBe(true);
+    expect(closed(ref)).toBe(true);
+    // o excesso do erro de faceta sobre o erro dos vértices (a parte devida às facetas planas) cai para < 50 %
+    expect(f1 - vtx(ref)).toBeLessThan(0.5 * (f0 - vtx(base)));
+    expect(f1).toBeLessThan(f0);
+    // superfície plana: nada a dividir
+    const flat = synth([12, 12, 12], 1.5, (_x, _y, z) => z <= 0.4);
+    const fm = meshLabel(flat.lab, flat.dims, flat.spacing, flat.origin, [4], 1);
+    const fs = subdivideCurved(fm, { minEdgeMm: 0.75 });
+    // no centro da face plana (longe dos bordos da caixa, que são curvos) não aparecem vértices novos
+    let central = 0;
+    for (let v = fm.positions.length / 3; v < fs.mesh.positions.length / 3; v++)
+      if (Math.abs(fs.mesh.positions[3 * v]) < 4 && Math.abs(fs.mesh.positions[3 * v + 1]) < 4) central++;
+    expect(central).toBe(0);
   });
 });
