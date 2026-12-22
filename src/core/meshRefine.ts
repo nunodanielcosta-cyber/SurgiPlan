@@ -201,62 +201,91 @@ export function contrastIso(data: ArrayLike<number>, labels: Uint8Array, dims: D
  * superfície real — mais vértices só onde a curvatura o pede (dentes, órbita, apófises), não na malha toda.
  */
 export function subdivideCurved(m: MeshData, opt: { minAngleDeg?: number; minEdgeMm: number; maxNewFrac?: number }): { mesh: MeshData; added: number } {
-  const P = m.positions, N = m.normals, I = m.indices, nv = P.length / 3;
+  const P = m.positions, N = m.normals, I = m.indices, nv = P.length / 3, nt = I.length / 3;
   const cosT = Math.cos(((opt.minAngleDeg ?? 25) * Math.PI) / 180), minE2 = opt.minEdgeMm * opt.minEdgeMm;
   const maxNew = Math.floor(nv * (opt.maxNewFrac ?? 0.6));
-  const mid = new Map<number, number>();
-  const key = (a: number, b: number) => (a < b ? a * nv + b : b * nv + a);
-  const newP: number[] = [], newN: number[] = [];
-  const want = (a: number, b: number) => {
-    const d = N[3 * a] * N[3 * b] + N[3 * a + 1] * N[3 * b + 1] + N[3 * a + 2] * N[3 * b + 2];
-    if (d > cosT) return false;
-    const dx = P[3 * a] - P[3 * b], dy = P[3 * a + 1] - P[3 * b + 1], dz = P[3 * a + 2] - P[3 * b + 2];
-    return dx * dx + dy * dy + dz * dz >= minE2;
-  };
-  // 1) arestas a dividir (por ordem de ângulo, até ao limite de vértices novos)
-  const cand: { k: number; a: number; b: number; d: number }[] = [];
+  // tabela de arestas (CSR pelo menor índice; cada aresta uma só vez): eStart[a]..eStart[a+1] → (b, meio)
+  const eStart = new Int32Array(nv + 1);
   for (let t = 0; t < I.length; t += 3)
     for (let e = 0; e < 3; e++) {
       const a = I[t + e], b = I[t + ((e + 1) % 3)];
-      if (a < b && want(a, b)) cand.push({ k: key(a, b), a, b, d: N[3 * a] * N[3 * b] + N[3 * a + 1] * N[3 * b + 1] + N[3 * a + 2] * N[3 * b + 2] });
+      eStart[(a < b ? a : b) + 1]++;
     }
-  // arestas interiores aparecem nas duas faces com a < b numa delas: garantir unicidade
-  cand.sort((x, y) => x.d - y.d);
-  for (const c of cand) {
-    if (mid.has(c.k)) continue;
-    if (mid.size >= maxNew) break;
-    const id = nv + newP.length / 3;
-    mid.set(c.k, id);
-    newP.push((P[3 * c.a] + P[3 * c.b]) / 2, (P[3 * c.a + 1] + P[3 * c.b + 1]) / 2, (P[3 * c.a + 2] + P[3 * c.b + 2]) / 2);
-    let nx = N[3 * c.a] + N[3 * c.b], ny = N[3 * c.a + 1] + N[3 * c.b + 1], nz = N[3 * c.a + 2] + N[3 * c.b + 2];
-    const l = Math.hypot(nx, ny, nz) || 1;
-    newN.push(nx / l, ny / l, nz / l);
-  }
-  if (!mid.size) return { mesh: m, added: 0 };
-  // 2) triangular cada face conforme as arestas divididas (mantendo a orientação a→b→c)
-  const out: number[] = [];
-  for (let t = 0; t < I.length; t += 3) {
-    const v = [I[t], I[t + 1], I[t + 2]];
-    const mm = [0, 1, 2].map((e) => mid.get(key(v[e], v[(e + 1) % 3])) ?? -1); // mm[e] = meio da aresta v[e]→v[e+1]
-    const n = mm.filter((x) => x >= 0).length;
-    if (n === 0) out.push(v[0], v[1], v[2]);
-    else if (n === 3) out.push(v[0], mm[0], mm[2], mm[0], v[1], mm[1], mm[2], mm[1], v[2], mm[0], mm[1], mm[2]);
-    else if (n === 1) {
-      const e = mm.findIndex((x) => x >= 0), a = v[e], b = v[(e + 1) % 3], c = v[(e + 2) % 3], x = mm[e];
-      out.push(a, x, c, x, b, c);
-    } else {
-      // duas arestas: e1 = a sem divisão; a = v[(e1+2)%3]... rodar para que a aresta não dividida seja c→a
-      const e0 = mm.findIndex((x) => x < 0); // aresta v[e0]→v[e0+1] não dividida
-      const a = v[(e0 + 1) % 3], b = v[(e0 + 2) % 3], c = v[e0];
-      const mab = mm[(e0 + 1) % 3], mbc = mm[(e0 + 2) % 3]; // a→b e b→c divididas; c→a não
-      out.push(mab, b, mbc, a, mab, mbc, a, mbc, c);
+  for (let v = 0; v < nv; v++) eStart[v + 1] += eStart[v];
+  const eB = new Int32Array(eStart[nv]).fill(-1), fill = eStart.slice(0, nv);
+  for (let t = 0; t < I.length; t += 3)
+    for (let e = 0; e < 3; e++) {
+      const a0 = I[t + e], b0 = I[t + ((e + 1) % 3)], a = a0 < b0 ? a0 : b0, b = a0 < b0 ? b0 : a0;
+      let dup = false;
+      for (let q = eStart[a]; q < fill[a]; q++) if (eB[q] === b) { dup = true; break; }
+      if (!dup) eB[fill[a]++] = b;
     }
-  }
-  const pos = new Float32Array(P.length + newP.length);
+  const find = (a0: number, b0: number) => {
+    const a = a0 < b0 ? a0 : b0, b = a0 < b0 ? b0 : a0;
+    for (let q = eStart[a]; q < fill[a]; q++) if (eB[q] === b) return q;
+    return -1;
+  };
+  // 1) arestas candidatas (ângulo entre normais e comprimento), por ordem de ângulo até ao limite
+  const ne = eB.length, eDot = new Float32Array(ne).fill(2), eA = new Int32Array(ne);
+  let nc = 0;
+  for (let a = 0; a < nv; a++)
+    for (let q = eStart[a]; q < fill[a]; q++) {
+      const b = eB[q];
+      eA[q] = a;
+      const d = N[3 * a] * N[3 * b] + N[3 * a + 1] * N[3 * b + 1] + N[3 * a + 2] * N[3 * b + 2];
+      if (d > cosT) continue;
+      const dx = P[3 * a] - P[3 * b], dy = P[3 * a + 1] - P[3 * b + 1], dz = P[3 * a + 2] - P[3 * b + 2];
+      if (dx * dx + dy * dy + dz * dz < minE2) continue;
+      eDot[q] = d;
+      nc++;
+    }
+  if (!nc || !maxNew) return { mesh: m, added: 0 };
+  let cand = new Int32Array(nc);
+  for (let q = 0, k = 0; q < ne; q++) if (eDot[q] < 2) cand[k++] = q;
+  if (nc > maxNew) cand = Int32Array.from(cand).sort((x, y) => eDot[x] - eDot[y]).subarray(0, maxNew);
+  const added = cand.length;
+  const eMid = new Int32Array(ne).fill(-1);
+  const pos = new Float32Array(P.length + 3 * added), nor = new Float32Array(N.length + 3 * added);
   pos.set(P);
-  pos.set(newP, P.length);
-  const nor = new Float32Array(N.length + newN.length);
   nor.set(N);
-  nor.set(newN, N.length);
-  return { mesh: { positions: pos, normals: nor, indices: Uint32Array.from(out) }, added: mid.size };
+  for (let k = 0; k < added; k++) {
+    const q = cand[k], a = eA[q], b = eB[q], id = nv + k;
+    eMid[q] = id;
+    for (let c = 0; c < 3; c++) pos[3 * id + c] = (P[3 * a + c] + P[3 * b + c]) / 2;
+    const nx = N[3 * a] + N[3 * b], ny = N[3 * a + 1] + N[3 * b + 1], nz = N[3 * a + 2] + N[3 * b + 2];
+    const l = Math.hypot(nx, ny, nz) || 1;
+    nor[3 * id] = nx / l;
+    nor[3 * id + 1] = ny / l;
+    nor[3 * id + 2] = nz / l;
+  }
+  // 2) triangular cada face conforme as arestas divididas (mantendo a orientação a→b→c)
+  const out = new Uint32Array(I.length + 9 * nt); // limite: cada face → até 4
+  let o = 0;
+  const mm = [0, 0, 0], v = [0, 0, 0];
+  for (let t = 0; t < I.length; t += 3) {
+    v[0] = I[t]; v[1] = I[t + 1]; v[2] = I[t + 2];
+    let n = 0;
+    for (let e = 0; e < 3; e++) {
+      const q = find(v[e], v[(e + 1) % 3]);
+      mm[e] = q >= 0 ? eMid[q] : -1; // meio da aresta v[e]→v[e+1]
+      if (mm[e] >= 0) n++;
+    }
+    if (n === 0) {
+      out[o++] = v[0]; out[o++] = v[1]; out[o++] = v[2];
+    } else if (n === 3) {
+      out.set([v[0], mm[0], mm[2], mm[0], v[1], mm[1], mm[2], mm[1], v[2], mm[0], mm[1], mm[2]], o);
+      o += 12;
+    } else if (n === 1) {
+      const e = mm[0] >= 0 ? 0 : mm[1] >= 0 ? 1 : 2, a = v[e], b = v[(e + 1) % 3], c = v[(e + 2) % 3], x = mm[e];
+      out.set([a, x, c, x, b, c], o);
+      o += 6;
+    } else {
+      const e0 = mm[0] < 0 ? 0 : mm[1] < 0 ? 1 : 2; // aresta v[e0]→v[e0+1] não dividida
+      const a = v[(e0 + 1) % 3], b = v[(e0 + 2) % 3], c = v[e0];
+      const mab = mm[(e0 + 1) % 3], mbc = mm[(e0 + 2) % 3];
+      out.set([mab, b, mbc, a, mab, mbc, a, mbc, c], o);
+      o += 9;
+    }
+  }
+  return { mesh: { positions: pos, normals: nor, indices: out.slice(0, o) }, added };
 }

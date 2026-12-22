@@ -135,3 +135,23 @@ Resultados (a fidelidade não muda):
 
 Próximo passo (iteração 6): a subdivisão em si custa ~0,4 s (Map com chaves numéricas grandes, arrays JS);
 reescrever com tabela de arestas em arrays tipados; depois, refazer só a região editada do osso nas osteotomias.
+
+## Iteração 6 — subdivisão com tabelas tipadas (2026-12-22)
+
+Medição (TAC 1, osso, após aquecimento): os 2 níveis de subdivisão custavam ~0,37 s (Map com chaves numéricas
+grandes e arrays JS que crescem).
+
+Feito: tabela de arestas em CSR (índice menor → vizinhos maiores) e vértices/faces escritos diretamente em arrays
+tipados pré-dimensionados. Resultado idêntico (mesmas arestas, mesma ordem por ângulo, mesma triangulação).
+
+Experimentado e rejeitado: janela de procura ±0,75 voxel nas projeções após a subdivisão (−0,15 s), mas o p90 nos
+centros das faces piorou (140 → 155): alguns vértices precisam da janela completa.
+
+| TAC 1, osso | Antes | Depois |
+|---|---|---|
+| 2 níveis de subdivisão | 0,37 s | 0,23 s |
+| Subdivisão + projeções (total) | 1,02 s | 0,95 s |
+| Fidelidade (mediana / p90 nos centros das faces) | 37 / 140 | 37 / 140 |
+
+Próximo passo (iteração 7): o tempo restante está nas projeções (3 × ~0,3 s), por isso o ganho seguinte é não as
+repetir: numa osteotomia/edição, refazer e projetar só a região alterada do osso e coser com a malha anterior.
