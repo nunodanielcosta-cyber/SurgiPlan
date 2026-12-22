@@ -265,3 +265,24 @@ voltam a procurar só perto da zona alterada).
 Próximo passo (iteração 12): o p90 da pele na TAC 2 continua alto (416): ver se são a mesa/almofadas ou cavidades
 aéreas (narinas, canal auditivo) onde o limiar −400 HU separa mal; possivelmente usar o limiar próprio da pele pelo
 contraste local (como nos vasos) em vez do limiar global.
+
+## Iteração 12 — a pele «má» eram as tampas do volume: métrica corrigida (2026-12-22)
+
+Medição: os piores 10 % das faces da pele foram classificados. Na TAC 2, 54 % estavam nas tampas, onde o corpo é
+cortado pelos limites da aquisição: início/fim dos cortes e, lateralmente, o campo de visão (ombros). Aí não há
+pele, o centro da face está em tecido mole (≈ 0 HU, |HU − limiar| ≈ 400). Na TAC 1, 35 % estavam na região
+posterior, junto ao apoio da cabeça.
+
+Feito: o teste de calibração exclui as faces a < 3 voxels de qualquer limite da aquisição (caixa dos cortes e
+círculo de reconstrução). A malha não muda.
+
+| TAC | Pele, centros das faces (mediana / p90), sem tampas | Antes da subdivisão |
+|---|---|---|
+| 1 | 11 / 61 | 12 / 91 |
+| 2 | 6 / 22 | 8 / 31 |
+
+A pele real fica, portanto, a ~6–11 HU da fronteira na mediana (gradiente pele/ar ≈ 1000 HU/mm → centésimos de mm).
+
+Próximo passo (iteração 13): o contacto com o apoio da cabeça (TAC 1, 35 % dos piores da pele): confirmar se a
+segmentação do corpo inclui parte da almofada/mesa (HU > −400 encostado à pele) e, se sim, separar pelo perfil de
+intensidade (espuma ≈ −900 a −600, plástico da mesa > 0, pele −100 a 50) antes de gerar a malha.

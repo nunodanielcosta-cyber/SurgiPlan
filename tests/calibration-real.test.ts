@@ -146,11 +146,21 @@ describe.skipIf(!HN)('calibração: detalhe sub-voxel das malhas em TAC reais', 
             r = refineToIso(sd.mesh, vol, ro);
           }
           const t4 = performance.now();
+          // as «tampas» (corpo cortado pelos limites da aquisição: início/fim e campo de visão) não são pele
+          const capMm = 3 * Math.max(...vol.spacing);
+          const isCap = (x: number, y: number, z: number) => {
+            const pt = [x, y, z];
+            for (let a = 0; a < 3; a++) if (pt[a] - nat.lo[a] < capMm || nat.hi[a] - pt[a] < capMm) return true;
+            // fora do círculo de reconstrução (amostra = preenchimento) a menos de capMm
+            for (const [dx, dy] of [[capMm, 0], [-capMm, 0], [0, capMm], [0, -capMm]]) if (nat.sample(x + dx, y + dy, z) === nat.fill) return true;
+            return false;
+          };
           const cen = (m: typeof mesh) => {
             const e: number[] = [];
             for (let t = 0; t < m.indices.length; t += 21) {
               let x = 0, y = 0, z = 0;
               for (let q = 0; q < 3; q++) (x += m.positions[3 * m.indices[t + q]]), (y += m.positions[3 * m.indices[t + q] + 1]), (z += m.positions[3 * m.indices[t + q] + 2]);
+              if (isCap(x / 3, y / 3, z / 3)) continue;
               const h = nat.sample(x / 3, y / 3, z / 3);
               if (Number.isFinite(h)) e.push(Math.abs(h - iso));
             }
@@ -158,7 +168,7 @@ describe.skipIf(!HN)('calibração: detalhe sub-voxel das malhas em TAC reais', 
             return { med: e[Math.floor(e.length / 2)], p90: e[Math.floor(e.length * 0.9)] };
           };
           const c0 = cen(rn.mesh), c1 = cen(r.mesh);
-          console.log(`  pele subdividida: vértices ${rn.mesh.positions.length / 3} → ${r.mesh.positions.length / 3} (${(t4 - t3).toFixed(0)} ms); |HU−limiar| nos centros das faces: mediana ${c0.med.toFixed(0)} → ${c1.med.toFixed(0)}, p90 ${c0.p90.toFixed(0)} → ${c1.p90.toFixed(0)}`);
+          console.log(`  pele subdividida: vértices ${rn.mesh.positions.length / 3} → ${r.mesh.positions.length / 3} (${(t4 - t3).toFixed(0)} ms); |HU−limiar| nos centros das faces (sem as tampas do volume): mediana ${c0.med.toFixed(0)} → ${c1.med.toFixed(0)}, p90 ${c0.p90.toFixed(0)} → ${c1.p90.toFixed(0)}`);
           expect(c1.p90).toBeLessThan(c0.p90);
         }
         if (name === 'osso') {
