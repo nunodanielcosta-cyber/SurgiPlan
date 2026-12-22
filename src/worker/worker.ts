@@ -38,6 +38,8 @@ let secVol: Volume | null = null;
 let postVol: Volume | null = null;
 /** intensidades do volume atual, para o detalhe sub-voxel das malhas (enviadas uma vez por volume) */
 let huCache: { key: number; data: Float32Array } | null = null;
+/** amostrador bilinear dos cortes originais (resolução nativa), para o detalhe sub-voxel */
+let nativeSampler: SeriesSampler | null = null;
 /** campo do registo deformável da 2.ª série (fusão) */
 let secField: import('../core/deformable').DeformField | null = null;
 let doses: RTDose[] = [];
@@ -78,6 +80,7 @@ ctx.onmessage = async (ev: MessageEvent<WorkerRequest>) => {
       case 'phantom': {
         progress('A gerar fantoma de demonstração…');
         seriesSampler = null;
+        nativeSampler = null;
         seriesSlices = null;
         const { volume, structs } = makePhantomWithStructures(req.spacing);
         post({ id: req.id, type: 'volume', volume, series: [], selected: '', warnings: [], structs }, [volume.data.buffer, structs.buffer]);
@@ -108,6 +111,7 @@ ctx.onmessage = async (ev: MessageEvent<WorkerRequest>) => {
         const selected = req.seriesUID && series.some((s) => s.uid === req.seriesUID) ? req.seriesUID : series[0].uid;
         seriesSlices = slices.filter((s) => s.seriesUID === selected);
         seriesSampler = null;
+        nativeSampler = null;
         const volume = buildVolumeFromSlices(
           slices.filter((s) => s.seriesUID === selected),
           req.maxVoxels,
@@ -129,7 +133,7 @@ ctx.onmessage = async (ev: MessageEvent<WorkerRequest>) => {
       case 'mesh': {
         const p = getPool();
         if (req.refine?.hu) huCache = { key: req.refine.key, data: req.refine.hu };
-        let meshes: { id: number; mesh: MeshData; vertexLabels?: Uint8Array; subvox?: { iso: number; moved: number; total: number; meanShiftMm: number } }[];
+        let meshes: { id: number; mesh: MeshData; vertexLabels?: Uint8Array; subvox?: { iso: number; native?: boolean; moved: number; total: number; meanShiftMm: number } }[];
         if (p && req.ids.length > 1) {
           progress(`A gerar ${req.ids.length} malhas 3D em ${Math.min(p.size, req.ids.length)} núcleos…`);
           const { id: _id, type: _t, ids, refine: _r, ...base } = req;
@@ -154,9 +158,15 @@ ctx.onmessage = async (ev: MessageEvent<WorkerRequest>) => {
             const iso = R.iso?.[m.id] ?? (R.auto?.includes(m.id) ? contrastIso(hu, req.labels, req.dims, m.id) : null);
             if (iso === null || iso === undefined || !m.mesh.positions.length) continue;
             progress('A ajustar o detalhe sub-voxel…');
-            const r = refineToIso(m.mesh, { data: hu, dims: req.dims, spacing: req.spacing, origin: req.origin }, { iso });
+            // resolução nativa: os cortes originais, se o volume de trabalho for mais grosseiro
+            if (seriesSlices && !nativeSampler) nativeSampler = makeSeriesSampler(seriesSlices);
+            const natMm = nativeSampler ? Math.max(nativeSampler.native, Math.min(nativeSampler.sliceSpacing, 3 * nativeSampler.native)) : Infinity;
+            const useNat = !!nativeSampler && Math.min(nativeSampler.native, nativeSampler.sliceSpacing) < 0.8 * Math.min(...req.spacing);
+            const r = refineToIso(m.mesh, { data: hu, dims: req.dims, spacing: req.spacing, origin: req.origin }, useNat
+              ? { iso, sample: nativeSampler!.sample, stepMm: Math.max(0.15, Math.min(natMm, Math.min(...req.spacing)) / 4) }
+              : { iso });
             m.mesh = r.mesh;
-            m.subvox = { iso, ...r.stats };
+            m.subvox = { iso, native: useNat, ...r.stats };
           }
         const transfer: Transferable[] = [];
         for (const m of meshes) {

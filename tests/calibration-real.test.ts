@@ -23,6 +23,24 @@ function files(dir: string): ArrayBuffer[] {
   return out;
 }
 
+async function loadSlices(bufs: ArrayBuffer[]) {
+  const slices: DicomSlice[] = [];
+  for (const b of bufs) {
+    try {
+      slices.push(...(await parseDicomFile(b)));
+    } catch {
+      /* não imagem */
+    }
+  }
+  const by = new Map<string, DicomSlice[]>();
+  for (const s of slices) {
+    const k = s.seriesUID ?? '';
+    if (!by.has(k)) by.set(k, []);
+    by.get(k)!.push(s);
+  }
+  return [...by.values()].sort((a, b) => b.length - a.length)[0];
+}
+
 async function loadCT(bufs: ArrayBuffer[]) {
   const slices: DicomSlice[] = [];
   for (const b of bufs) {
@@ -80,34 +98,42 @@ describe.skipIf(!RT)('calibração: RTSTRUCT/SEG reais', () => {
  */
 const HN = process.env.SURGIPLAN_HN_DICOM;
 describe.skipIf(!HN)('calibração: detalhe sub-voxel das malhas em TAC reais', () => {
-  it('os vértices do osso e do corpo ficam na fronteira de intensidade', async () => {
+  it('os vértices do osso e do corpo ficam na fronteira de intensidade (e na resolução nativa)', async () => {
     const { meshLabel, meshBody } = await import('../src/core/meshing');
     const { refineToIso, trilinear } = await import('../src/core/meshRefine');
     const { segment, defaultSegParams } = await import('../src/core/segmentation');
+    const { makeSeriesSampler } = await import('../src/core/dicom');
     for (const dir of HN!.split(',')) {
-      const vol = await loadCT(files(dir));
+      const slices = await loadSlices(files(dir));
+      const nat = makeSeriesSampler(slices);
+      // volume de trabalho reduzido (qualidade «Rápida»), como numa TAC grande
+      const vol = buildVolumeFromSlices(slices, 6e6);
       const p = defaultSegParams(vol);
       const seg = segment(vol, p);
+      console.log(`${dir.split('/').slice(-2).join('/')}: nativo ${nat.native.toFixed(2)} mm × cortes ${nat.sliceSpacing.toFixed(2)} mm; trabalho ${vol.spacing.map((x) => x.toFixed(2)).join('×')}`);
       for (const [name, mesh, iso] of [
         ['osso', meshLabel(seg.labels, vol.dims, vol.spacing, vol.origin, [4], 1), p.boneThreshold],
         ['corpo', meshBody(seg.labels, vol.dims, vol.spacing, vol.origin, 1).mesh, p.bodyThreshold],
       ] as const) {
-        // fidelidade: |HU no vértice − limiar| (mediana), antes e depois
-        const fid = (m: typeof mesh) => {
+        // fidelidade medida na resolução nativa: |HU(vértice) − limiar| (mediana)
+        const fid = (m: typeof mesh, smp: (x: number, y: number, z: number) => number) => {
           const e: number[] = [];
           for (let v = 0; v < m.positions.length / 3; v += 7) {
-            const h = trilinear(vol, m.positions[3 * v], m.positions[3 * v + 1], m.positions[3 * v + 2]);
+            const h = smp(m.positions[3 * v], m.positions[3 * v + 1], m.positions[3 * v + 2]);
             if (Number.isFinite(h)) e.push(Math.abs(h - iso));
           }
           e.sort((a, b) => a - b);
           return e[Math.floor(e.length / 2)];
         };
         const t0 = performance.now();
-        const r = refineToIso(mesh, vol, { iso });
-        const ms = performance.now() - t0;
-        const a = fid(mesh), b = fid(r.mesh);
-        console.log(`${dir.split('/').slice(-2).join('/')} ${name}: ${r.stats.moved}/${r.stats.total} vértices (${(100 * r.stats.moved / r.stats.total).toFixed(0)} %), desvio ${r.stats.meanShiftMm.toFixed(2)} mm, |HU−limiar| mediana ${a.toFixed(0)} → ${b.toFixed(0)}, ${ms.toFixed(0)} ms`);
-        expect(b).toBeLessThan(a);
+        const rw = refineToIso(mesh, vol, { iso });
+        const t1 = performance.now();
+        const rn = refineToIso(mesh, vol, { iso, sample: nat.sample, stepMm: Math.max(0.15, Math.min(nat.native, ...vol.spacing) / 4) });
+        const t2 = performance.now();
+        const a = fid(mesh, nat.sample), bw = fid(rw.mesh, nat.sample), bn = fid(rn.mesh, nat.sample), gw = fid(rw.mesh, (x, y, z) => trilinear(vol, x, y, z));
+        console.log(`  ${name}: |HU−limiar| nativo: malha ${a.toFixed(0)} → grelha ${bw.toFixed(0)} (na grelha ${gw.toFixed(0)}, ${(t1 - t0).toFixed(0)} ms) → cortes originais ${bn.toFixed(0)} (${(t2 - t1).toFixed(0)} ms, ${rn.stats.moved}/${rn.stats.total})`);
+        expect(bw).toBeLessThan(a);
+        expect(bn).toBeLessThanOrEqual(bw);
       }
     }
   }, 900000);

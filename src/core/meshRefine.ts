@@ -26,6 +26,13 @@ export interface RefineOptions {
   maxShiftVox?: number;
   /** iterações de suavização do campo de deslocamentos (por omissão 1) */
   smoothIter?: number;
+  /**
+   * amostrador das intensidades (LPS, mm) em vez da grelha de trabalho: p. ex. os cortes DICOM originais, com
+   * resolução nativa quando o volume de trabalho foi reduzido
+   */
+  sample?: (x: number, y: number, z: number) => number;
+  /** passo da procura ao longo da normal (mm); por omissão ¼ do voxel da grelha */
+  stepMm?: number;
 }
 
 export function trilinear(g: RefineGrid, x: number, y: number, z: number): number {
@@ -53,11 +60,12 @@ export function refineToIso(m: MeshData, g: RefineGrid, opt: RefineOptions): { m
   const P = m.positions, N = m.normals, nv = P.length / 3;
   const iso = opt.iso, hi = opt.insideHigh !== false;
   const h = Math.min(g.spacing[0], g.spacing[1], g.spacing[2]);
-  const R = (opt.maxShiftVox ?? 1.5) * h, step = h / 4;
+  const R = (opt.maxShiftVox ?? 1.5) * h, step = opt.stepMm ?? h / 4;
+  const smp = opt.sample ?? ((x: number, y: number, z: number) => trilinear(g, x, y, z));
   const shift = new Float32Array(nv), ok = new Uint8Array(nv);
   // valor "dentro" positivo
   const f = (x: number, y: number, z: number) => {
-    const v = trilinear(g, x, y, z);
+    const v = smp(x, y, z);
     return hi ? v - iso : iso - v;
   };
   for (let v = 0; v < nv; v++) {

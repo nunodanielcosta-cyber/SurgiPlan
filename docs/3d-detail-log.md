@@ -64,3 +64,26 @@ Resultados:
 Próximo passo (iteração 3): suavização que preserva arestas nos cortes ósseos (osteotomias planeadas ficam
 arredondadas pelo desfoque) — detetar as faces de corte das edições e não as desfocar; depois resolução de malha
 a meio voxel em zonas finas.
+
+## Iteração 3 — projeção contra os cortes DICOM originais (2026-12-22)
+
+Medição que motivou: com a qualidade «Normal»/«Rápida», uma TAC grande é reduzida (ex.: cortes de 0,6 mm no plano
+→ grelha de 1,6–1,8 mm). A projeção da iteração 1 encostava os vértices à fronteira **da grelha reduzida**, mas
+medida na resolução nativa ainda ficavam longe (|HU − limiar| 38–75).
+
+Feito: o processo de malhas guarda os cortes originais; quando a grelha de trabalho é > 1,25× mais grosseira do que
+os cortes, a procura ao longo da normal amostra os **cortes originais** (bilinear no corte, linear entre cortes; passo
+¼ do pixel nativo, mín. 0,15 mm). O painel de desempenho indica «cortes originais».
+
+Resultados (2 TAC reais reduzidas a 6 M voxels; mediana |HU − limiar| medida nos cortes originais):
+
+| TAC (nativo → grelha) | Malha | Projeção na grelha | Projeção nos cortes originais | Tempo |
+|---|---|---|---|---|
+| 1 (0,64×2,0 → 1,83 mm), osso | 117 | 62 | **37** | 0,3 s |
+| 1, corpo | 171 | 75 | **28** | 0,6 s |
+| 2 (0,55×3,0 → 1,63 mm), osso | 82 | 38 | **19** | 0,4 s |
+| 2, corpo | 150 | 62 | **40** | 0,7 s |
+
+Próximo passo (iteração 4): a malha continua com a densidade de vértices da grelha reduzida (1 vértice por voxel
+de 1,6–1,8 mm): subdividir as faces do osso onde a curvatura medida nos cortes originais é alta (órbita, dentes,
+processos) e projetar os novos vértices — mais detalhe sem refazer a grelha toda.
