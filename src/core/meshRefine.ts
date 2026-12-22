@@ -68,22 +68,36 @@ export function refineToIso(m: MeshData, g: RefineGrid, opt: RefineOptions): { m
     const v = smp(x, y, z);
     return hi ? v - iso : iso - v;
   };
-  for (let v = 0; v < nv; v++) {
-    const px = P[3 * v], py = P[3 * v + 1], pz = P[3 * v + 2];
-    const nx = N[3 * v], ny = N[3 * v + 1], nz = N[3 * v + 2];
-    if (!(nx * nx + ny * ny + nz * nz > 0.5)) continue;
-    // procura o cruzamento dentro(+) → fora(−) mais perto de s = 0, nos dois sentidos
+  const fg = (x: number, y: number, z: number) => {
+    const v = trilinear(g, x, y, z);
+    return hi ? v - iso : iso - v;
+  };
+  // procura o cruzamento dentro(+) → fora(−) mais perto de s = 0 em [a, b]
+  const search = (fn: typeof f, px: number, py: number, pz: number, nx: number, ny: number, nz: number, a: number, b: number, st: number) => {
     let best = NaN;
-    let prevS = -R, prev = f(px - R * nx, py - R * ny, pz - R * nz);
-    for (let s = -R + step; s <= R + 1e-9; s += step) {
-      const cur = f(px + s * nx, py + s * ny, pz + s * nz);
+    let prevS = a, prev = fn(px + a * nx, py + a * ny, pz + a * nz);
+    for (let s = a + st; s <= b + 1e-9; s += st) {
+      const cur = fn(px + s * nx, py + s * ny, pz + s * nz);
       if (prev > 0 && cur <= 0) {
-        const t = prevS + (step * prev) / (prev - cur);
+        const t = prevS + (st * prev) / (prev - cur);
         if (!(Math.abs(t) >= Math.abs(best))) best = t;
       }
       prev = cur;
       prevS = s;
     }
+    return best;
+  };
+  for (let v = 0; v < nv; v++) {
+    const px = P[3 * v], py = P[3 * v + 1], pz = P[3 * v + 2];
+    const nx = N[3 * v], ny = N[3 * v + 1], nz = N[3 * v + 2];
+    if (!(nx * nx + ny * ny + nz * nz > 0.5)) continue;
+    let best: number;
+    if (opt.sample) {
+      // grosso → fino: primeiro na grelha (barata), depois na amostragem fina só à volta (±½ voxel)
+      const c = search(fg, px, py, pz, nx, ny, nz, -R, R, h / 4);
+      best = Number.isFinite(c) ? search(f, px, py, pz, nx, ny, nz, Math.max(-R, c - h / 2), Math.min(R, c + h / 2), step) : NaN;
+      if (!Number.isFinite(best)) best = search(f, px, py, pz, nx, ny, nz, -R, R, step);
+    } else best = search(f, px, py, pz, nx, ny, nz, -R, R, step);
     if (Number.isFinite(best)) {
       shift[v] = best;
       ok[v] = 1;

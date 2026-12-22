@@ -112,3 +112,26 @@ atualização 3D depois de uma osteotomia).
 
 Próximo passo (iteração 5): reduzir esse atraso — nas edições, gerar e refinar só a região alterada do osso e
 reaproveitar o resto da malha anterior (hoje a malha do osso é refeita inteira a cada corte).
+
+## Iteração 5 — procura grosso→fino na projeção (2026-12-22)
+
+Medição (TAC 1, osso): malha 0,64 s; projeção + 2 níveis de subdivisão 1,57 s, dos quais 1,2 s a amostrar os cortes
+originais ao longo da normal (~34 amostras por vértice, cada uma bilinear em 2 cortes).
+
+Feito: quando há cortes originais, o cruzamento é primeiro procurado na grelha de trabalho (barata) e só depois
+afinado nos cortes originais numa janela de ±½ voxel à volta; se a grelha não encontrar cruzamento (estrutura fina
+que só existe na resolução nativa), faz a procura completa nos cortes originais.
+
+Experimentado e rejeitado: fixar os vértices já projetados e só projetar os novos depois da subdivisão — mais
+rápido (0,6 s), mas perde o ganho da subdivisão (p90 151 → 151), porque os vértices antigos também beneficiam
+das normais novas.
+
+Resultados (a fidelidade não muda):
+
+| TAC | Projeção do osso | Subdivisão + projeção | p90 nos centros das faces |
+|---|---|---|---|
+| 1 | 0,30 → 0,22 s | 1,5 → 1,0 s | 140 (igual) |
+| 2 | 0,39 → 0,24 s | 1,9 → 1,2 s | 64 (igual) |
+
+Próximo passo (iteração 6): a subdivisão em si custa ~0,4 s (Map com chaves numéricas grandes, arrays JS);
+reescrever com tabela de arestas em arrays tipados; depois, refazer só a região editada do osso nas osteotomias.
