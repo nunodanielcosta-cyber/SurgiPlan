@@ -134,6 +134,33 @@ describe.skipIf(!HN)('calibração: detalhe sub-voxel das malhas em TAC reais', 
         console.log(`  ${name}: |HU−limiar| nativo: malha ${a.toFixed(0)} → grelha ${bw.toFixed(0)} (na grelha ${gw.toFixed(0)}, ${(t1 - t0).toFixed(0)} ms) → cortes originais ${bn.toFixed(0)} (${(t2 - t1).toFixed(0)} ms, ${rn.stats.moved}/${rn.stats.total})`);
         expect(bw).toBeLessThan(a);
         expect(bn).toBeLessThanOrEqual(bw);
+        if (name === 'corpo') {
+          // subdivisão também na pele (com as etiquetas por vértice propagadas): centros das faces
+          const { subdivideCurved } = await import('../src/core/meshRefine');
+          const ro = { iso, sample: nat.sample, stepMm: Math.max(0.15, Math.min(nat.native, ...vol.spacing) / 4) };
+          const t3 = performance.now();
+          let r = rn;
+          for (const ang of [25, 15]) {
+            const sd = subdivideCurved(r.mesh, { minEdgeMm: 0.6 * Math.min(...vol.spacing), minAngleDeg: ang, maxNewFrac: 0.25 });
+            if (!sd.added) break;
+            r = refineToIso(sd.mesh, vol, ro);
+          }
+          const t4 = performance.now();
+          const cen = (m: typeof mesh) => {
+            const e: number[] = [];
+            for (let t = 0; t < m.indices.length; t += 21) {
+              let x = 0, y = 0, z = 0;
+              for (let q = 0; q < 3; q++) (x += m.positions[3 * m.indices[t + q]]), (y += m.positions[3 * m.indices[t + q] + 1]), (z += m.positions[3 * m.indices[t + q] + 2]);
+              const h = nat.sample(x / 3, y / 3, z / 3);
+              if (Number.isFinite(h)) e.push(Math.abs(h - iso));
+            }
+            e.sort((a2, b2) => a2 - b2);
+            return { med: e[Math.floor(e.length / 2)], p90: e[Math.floor(e.length * 0.9)] };
+          };
+          const c0 = cen(rn.mesh), c1 = cen(r.mesh);
+          console.log(`  pele subdividida: vértices ${rn.mesh.positions.length / 3} → ${r.mesh.positions.length / 3} (${(t4 - t3).toFixed(0)} ms); |HU−limiar| nos centros das faces: mediana ${c0.med.toFixed(0)} → ${c1.med.toFixed(0)}, p90 ${c0.p90.toFixed(0)} → ${c1.p90.toFixed(0)}`);
+          expect(c1.p90).toBeLessThan(c0.p90);
+        }
         if (name === 'osso') {
           // subdivisão adaptativa (2 níveis, como no processo de malhas): erro nos centros das faces
           const { subdivideCurved } = await import('../src/core/meshRefine');

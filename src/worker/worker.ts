@@ -176,17 +176,17 @@ ctx.onmessage = async (ev: MessageEvent<WorkerRequest>) => {
             const sig = `${R.key}|${iso}|${useNat}|${req.dims}|${req.spacing}|${req.origin}`, base = `${req.kind}:${m.id}`;
             let r = refineToIso(m.mesh, grid, { ...ro, cache: refineCache(`${base}:0`, sig) });
             let reused = r.stats.reused ?? 0, searched = r.stats.total;
-            // mais vértices onde a superfície curva (2 níveis), exceto no corpo (cores por vértice)
+            // mais vértices onde a superfície curva (2 níveis); no corpo as cores por vértice são propagadas
             let added = 0;
-            if (!m.vertexLabels)
-              for (const [lvl, ang] of [[1, 25], [2, 15]]) {
-                const sd = subdivideCurved(r.mesh, { minEdgeMm: 0.6 * Math.min(...req.spacing), minAngleDeg: ang, maxNewFrac: 0.25 });
-                if (!sd.added) break;
-                added += sd.added;
-                r = refineToIso(sd.mesh, grid, { ...ro, cache: refineCache(`${base}:${lvl}`, sig) });
-                reused += r.stats.reused ?? 0;
-                searched += r.stats.total;
-              }
+            for (const [lvl, ang] of [[1, 25], [2, 15]]) {
+              const sd = subdivideCurved(r.mesh, { minEdgeMm: 0.6 * Math.min(...req.spacing), minAngleDeg: ang, maxNewFrac: 0.25, vertexLabels: m.vertexLabels });
+              if (!sd.added) break;
+              added += sd.added;
+              if (m.vertexLabels) m.vertexLabels = sd.vertexLabels;
+              r = refineToIso(sd.mesh, grid, { ...ro, cache: refineCache(`${base}:${lvl}`, sig) });
+              reused += r.stats.reused ?? 0;
+              searched += r.stats.total;
+            }
             m.mesh = r.mesh;
             m.subvox = { iso, native: useNat, added, ...r.stats, reused: searched ? reused / searched : 0 };
           }

@@ -161,6 +161,12 @@ describe('detalhe sub-voxel das malhas (projeção na fronteira de intensidade)'
     const f0 = facet(base), f1 = facet(ref);
     console.log('subdivisão: vértices', base.positions.length / 3, '→', ref.positions.length / 3, '| erro de faceta', f0.toFixed(3), '→', f1.toFixed(3));
     expect(sub.added).toBeGreaterThan(0);
+    // etiquetas por vértice (cores do corpo) propagadas aos vértices novos
+    const vl = new Uint8Array(base.positions.length / 3).map((_, i) => 1 + (i % 3));
+    const sl = subdivideCurved(base, { minEdgeMm: 0.75, vertexLabels: vl });
+    expect(sl.vertexLabels!.length).toBe(sl.mesh.positions.length / 3);
+    expect([...sl.vertexLabels!.subarray(vl.length)].every((x) => x >= 1 && x <= 3)).toBe(true);
+    expect([...sl.vertexLabels!.subarray(0, vl.length)]).toEqual([...vl]);
     expect(closed(base)).toBe(true);
     expect(closed(ref)).toBe(true);
     // o excesso do erro de faceta sobre o erro dos vértices (a parte devida às facetas planas) cai para < 50 %

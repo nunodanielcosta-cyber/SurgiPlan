@@ -241,3 +241,27 @@ pior nas duas.) Fantomas: sem regressões (esfera, placa, bastão, vaso, subdivi
 Próximo passo (iteração 11): os cruzamentos fora da janela (8–14 % dos piores) — onde a segmentação está a > 1,5
 voxels da fronteira real; alargar a janela só quando a procura falha, com verificação de que o cruzamento encontrado
 pertence à mesma superfície (sentido do gradiente coerente com a normal).
+
+## Iteração 11 — subdivisão adaptativa também na pele (2026-12-22)
+
+Ponderado e adiado: alargar a janela de procura (±3 voxels) quando falha. Sem as etiquetas não se distingue
+«segmentação curta» de «osso ressecado de propósito» (num corte estreito a parede saltaria para o outro lado), e
+o ganho seria em ~1 % das faces.
+
+Medição: a superfície do corpo (pele) ficava sem subdivisão por causa das cores por vértice; nos centros das faces
+|HU − limiar| p90 255 (TAC 1) e 444 (TAC 2), mediana 13–29 — as zonas curvas (nariz, orelhas, lábios) ficavam
+facetadas.
+
+Feito: `subdivideCurved` propaga as etiquetas por vértice (o vértice novo herda a de um extremo da aresta); a pele
+passa pelos mesmos 2 níveis de subdivisão e projeção que o osso, com a memória da iteração 7 (edições de retalhos
+voltam a procurar só perto da zona alterada).
+
+| TAC | Vértices da pele | Centros das faces (mediana / p90) | Custo (1.ª vez) |
+|---|---|---|---|
+| 1 | 200 k → 296 k | 13 / 255 → 12 / 138 | +1,4 s |
+| 2 | 277 k → 424 k | 29 / 444 → 12 / 416 | +2,0 s |
+| Fantoma da app | 179 k → 264 k | — | — |
+
+Próximo passo (iteração 12): o p90 da pele na TAC 2 continua alto (416): ver se são a mesa/almofadas ou cavidades
+aéreas (narinas, canal auditivo) onde o limiar −400 HU separa mal; possivelmente usar o limiar próprio da pele pelo
+contraste local (como nos vasos) em vez do limiar global.

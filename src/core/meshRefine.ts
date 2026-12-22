@@ -288,7 +288,7 @@ export function contrastIso(data: ArrayLike<number>, labels: Uint8Array, dims: D
  * Os vértices novos ficam no ponto médio, com a normal média; depois da projeção (refineToIso) passam a seguir a
  * superfície real — mais vértices só onde a curvatura o pede (dentes, órbita, apófises), não na malha toda.
  */
-export function subdivideCurved(m: MeshData, opt: { minAngleDeg?: number; minEdgeMm: number; maxNewFrac?: number }): { mesh: MeshData; added: number } {
+export function subdivideCurved(m: MeshData, opt: { minAngleDeg?: number; minEdgeMm: number; maxNewFrac?: number; vertexLabels?: Uint8Array }): { mesh: MeshData; added: number; vertexLabels?: Uint8Array } {
   const P = m.positions, N = m.normals, I = m.indices, nv = P.length / 3, nt = I.length / 3;
   const cosT = Math.cos(((opt.minAngleDeg ?? 25) * Math.PI) / 180), minE2 = opt.minEdgeMm * opt.minEdgeMm;
   const maxNew = Math.floor(nv * (opt.maxNewFrac ?? 0.6));
@@ -327,7 +327,7 @@ export function subdivideCurved(m: MeshData, opt: { minAngleDeg?: number; minEdg
       eDot[q] = d;
       nc++;
     }
-  if (!nc || !maxNew) return { mesh: m, added: 0 };
+  if (!nc || !maxNew) return { mesh: m, added: 0, vertexLabels: opt.vertexLabels };
   let cand = new Int32Array(nc);
   for (let q = 0, k = 0; q < ne; q++) if (eDot[q] < 2) cand[k++] = q;
   if (nc > maxNew) cand = Int32Array.from(cand).sort((x, y) => eDot[x] - eDot[y]).subarray(0, maxNew);
@@ -336,9 +336,13 @@ export function subdivideCurved(m: MeshData, opt: { minAngleDeg?: number; minEdg
   const pos = new Float32Array(P.length + 3 * added), nor = new Float32Array(N.length + 3 * added);
   pos.set(P);
   nor.set(N);
+  // etiquetas por vértice (cores do corpo): o vértice novo herda a do extremo com menor índice
+  const VL = opt.vertexLabels, outL = VL ? new Uint8Array(nv + added) : undefined;
+  if (VL) outL!.set(VL);
   for (let k = 0; k < added; k++) {
     const q = cand[k], a = eA[q], b = eB[q], id = nv + k;
     eMid[q] = id;
+    if (outL) outL[id] = VL![a];
     for (let c = 0; c < 3; c++) pos[3 * id + c] = (P[3 * a + c] + P[3 * b + c]) / 2;
     const nx = N[3 * a] + N[3 * b], ny = N[3 * a + 1] + N[3 * b + 1], nz = N[3 * a + 2] + N[3 * b + 2];
     const l = Math.hypot(nx, ny, nz) || 1;
@@ -375,5 +379,5 @@ export function subdivideCurved(m: MeshData, opt: { minAngleDeg?: number; minEdg
       o += 9;
     }
   }
-  return { mesh: { positions: pos, normals: nor, indices: out.slice(0, o) }, added };
+  return { mesh: { positions: pos, normals: nor, indices: out.slice(0, o) }, added, vertexLabels: outL };
 }
