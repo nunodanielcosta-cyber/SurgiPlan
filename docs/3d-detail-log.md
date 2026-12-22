@@ -198,3 +198,24 @@ o núcleo é aplicado sem verificar limites (os bordos mantêm a replicação). 
 Próximo passo (iteração 9): voltar ao detalhe — nas faces de corte das osteotomias o desfoque arredonda a aresta
 (o corte é plano e vivo); detetar os voxels removidos pela edição e não suavizar através deles (arestas vivas
 nos guias de corte e nas ressecções).
+
+## Iteração 9 — faces de corte vivas: medido e rejeitado (2026-12-22)
+
+Hipótese: nas osteotomias simuladas a parede de corte (etiquetas removidas, imagem ainda com osso, logo sem
+cruzamento na projeção) ficaria em escada e com a aresta arredondada pelo desfoque.
+
+Medição (fantoma: bloco ósseo cortado por um plano oblíquo, voxel 1,25 mm) e ensaio de uma correção (plano local
+por PCA dos vértices de parede, até 3 anéis, e projeção nesse plano):
+
+| Suavização | Parede: distância ao plano (rms) | Aresta: erro ao sólido ideal (médio / p90) |
+|---|---|---|
+| 1,0 (por omissão) | 0,088 → 0,061 mm | 0,11 / 0,25 → 0,10 / 0,25 mm |
+| 2,0 | 0,083 → 0,084 mm | 0,15 / 0,40 → 0,15 / 0,33 mm |
+| 3,0 | 0,174 → 0,165 mm | 0,16 / 0,41 → 0,15 / 0,36 mm |
+
+Conclusão: o desfoque restrito (iteração 1) já mantém a parede e a aresta a menos de ⅓ de voxel; a correção
+ganharia ≤ 0,07 mm. Não foi incluída (código revertido).
+
+Próximo passo (iteração 10): perceber os maus 10 % do osso nas TAC reais (p90 |HU − limiar| 64–140 nos centros
+das faces): classificar onde estão (osso fino com as duas corticais a < 1,5 voxel, dentes/metal, cartilagem
+calcificada) e atacar a maior fatia.
