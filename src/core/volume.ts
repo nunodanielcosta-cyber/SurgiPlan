@@ -61,15 +61,30 @@ export function gaussianBlur3D(src: Float32Array, dims: Dims, sigma: number): Fl
     for (let q = 0; q < n2; q++) {
       for (let p = 0; p < n1; p++) {
         const base = p * s1 + q * s2;
-        for (let t = 0; t < n; t++) line[t] = a[base + t * stride];
+        let lo = Infinity, hi = -Infinity;
+        for (let t = 0; t < n; t++) {
+          const v = (line[t] = a[base + t * stride]);
+          if (v < lo) lo = v;
+          if (v > hi) hi = v;
+        }
+        // linha constante (a maior parte de uma máscara binária): o desfoque não a altera
+        if (lo === hi) {
+          for (let t = 0; t < n; t++) b[base + t * stride] = lo;
+          continue;
+        }
+        const t0 = Math.min(radius, n), t1 = Math.max(t0, n - radius);
         for (let t = 0; t < n; t++) {
           let acc = 0;
-          for (let r = -radius; r <= radius; r++) {
-            let tt = t + r;
-            if (tt < 0) tt = 0;
-            else if (tt >= n) tt = n - 1;
-            acc += line[tt] * kernel[r + radius];
-          }
+          if (t >= t0 && t < t1) {
+            // interior: sem verificação dos limites
+            for (let r = -radius, k = 0; r <= radius; r++, k++) acc += line[t + r] * kernel[k];
+          } else
+            for (let r = -radius; r <= radius; r++) {
+              let tt = t + r;
+              if (tt < 0) tt = 0;
+              else if (tt >= n) tt = n - 1;
+              acc += line[tt] * kernel[r + radius];
+            }
           b[base + t * stride] = acc;
         }
       }

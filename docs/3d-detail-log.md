@@ -180,3 +180,21 @@ Resultados:
 Próximo passo (iteração 8): o que resta é a malha base (desfoque + surface nets, ~0,65 s): limitar o desfoque e a
 extração à caixa da edição (dilatada 3σ) e reaproveitar o resto do campo; depois, voltar ao detalhe — arestas vivas
 nas faces de corte das osteotomias.
+
+## Iteração 8 — desfoque mais rápido na malha base (2026-12-22)
+
+Medição (TAC 1, osso, volume 206×142×206): `meshLabel` 0,66 s = desfoque 0,40 s + surface nets 0,11–0,16 s +
+Taubin 0,05 s. O desfoque convolvia todas as linhas, mas numa máscara binária a maioria é constante (tudo 0 ou 1).
+
+Feito (`gaussianBlur3D`, usado por todas as malhas): linhas constantes copiadas sem convolução; no interior da linha
+o núcleo é aplicado sem verificar limites (os bordos mantêm a replicação). Teste novo contra a convolução direta
+(máscaras binárias e campo contínuo, σ 0,6–3): diferença < 1e-5.
+
+| TAC | Desfoque | `meshLabel` (osso) | Osso refeito após osteotomia |
+|---|---|---|---|
+| 1 | 0,40 → 0,24 s | 0,66 → 0,52 s | 1,05 → 0,88 s |
+| 2 | — | — | 1,31 → 1,07 s |
+
+Próximo passo (iteração 9): voltar ao detalhe — nas faces de corte das osteotomias o desfoque arredonda a aresta
+(o corte é plano e vivo); detetar os voxels removidos pela edição e não suavizar através deles (arestas vivas
+nos guias de corte e nas ressecções).
