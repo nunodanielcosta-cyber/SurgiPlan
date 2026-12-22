@@ -152,7 +152,8 @@ describe.skipIf(!HN)('calibração: detalhe sub-voxel das malhas em TAC reais', 
             const pt = [x, y, z];
             for (let a = 0; a < 3; a++) if (pt[a] - nat.lo[a] < capMm || nat.hi[a] - pt[a] < capMm) return true;
             // fora do círculo de reconstrução (amostra = preenchimento) a menos de capMm
-            for (const [dx, dy] of [[capMm, 0], [-capMm, 0], [0, capMm], [0, -capMm]]) if (nat.sample(x + dx, y + dy, z) === nat.fill) return true;
+            // (preenchimento: o do amostrador ou o valor de padding dos pixéis, p. ex. −2048, sempre < −1024)
+            for (const [dx, dy] of [[capMm, 0], [-capMm, 0], [0, capMm], [0, -capMm]]) if (nat.sample(x + dx, y + dy, z) <= Math.min(nat.fill, -1024)) return true;
             return false;
           };
           const cen = (m: typeof mesh) => {

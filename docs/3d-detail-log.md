@@ -286,3 +286,26 @@ A pele real fica, portanto, a ~6–11 HU da fronteira na mediana (gradiente pele
 Próximo passo (iteração 13): o contacto com o apoio da cabeça (TAC 1, 35 % dos piores da pele): confirmar se a
 segmentação do corpo inclui parte da almofada/mesa (HU > −400 encostado à pele) e, se sim, separar pelo perfil de
 intensidade (espuma ≈ −900 a −600, plástico da mesa > 0, pele −100 a 50) antes de gerar a malha.
+
+## Iteração 13 — o «contacto com o apoio da cabeça» também era corte do campo de visão (2026-12-22)
+
+Medição: perfil de intensidade nas faces posteriores da pele com erro > 100 HU (2 036 na TAC 1, 9 120 na TAC 2):
+> 99 % têm tecido por dentro e, a 1–3 mm por fora, o valor de preenchimento fora do círculo de reconstrução (−2048
+na TAC 1, padding dos pixéis; −1024 na TAC 2). Não há almofada/mesa incluída na segmentação do corpo: é a nuca
+cortada pelo campo de visão (outra «tampa»).
+
+Feito: a exclusão das tampas no teste de calibração passa a reconhecer qualquer preenchimento ≤ −1024 (não só o do
+amostrador). A malha não muda.
+
+| TAC | Pele, centros das faces (mediana / p90), sem tampas |
+|---|---|
+| 1 | 10 / 41 (antes da subdivisão 11 / 49) |
+| 2 | 6 / 22 (antes da subdivisão 8 / 31) |
+
+Estado geral das malhas na resolução nativa (2 TAC reais): vértices de osso e pele na fronteira (mediana 0 HU);
+centros das faces: osso 11–24 HU de mediana, pele 6–10 HU. Os erros restantes concentram-se em osso fino com as
+duas corticais a < 3 voxels e em tampas (que não são anatomia).
+
+Próximo passo (iteração 14): osso fino — medir a espessura das lâminas finas (pavimento da órbita, lâmina
+papirácea, septo) na malha contra o perfil nativo e, se estiverem engrossadas, usar resolução de meio voxel na
+extração só nessas zonas.
